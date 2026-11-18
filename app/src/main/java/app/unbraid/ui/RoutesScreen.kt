@@ -654,12 +654,16 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                 }
                 // One home is one row; with both, Tailscale's row and the Home tunnel's are drawn one under the other.
                 val homes = homeRows(setup.home)
-                if (homes.isNotEmpty()) item(key = "home") {
+                // NetBird is a home of its own, drawn after the others; nothing to open from it here.
+                val nbHome = setup.home.netbird && setup.home.netbirdReady
+                if (homes.isNotEmpty() || nbHome) item(key = "home") {
                     SectionLabel("Home network", tall = true)
                     homes.forEach { (tailscale, title) ->
                         // A sign-in Tailscale still waits for is what its row opens; otherwise its devices.
                         HomeRow(setup.home, tailscale = tailscale, title = title, lit = on, signIn = tailscale && tsShownSignIn(tsStored, tsSignIn, on && vpn.tsState == "NeedsLogin") == null, devices = tsDir?.takeIf { on }?.others, approval = on && vpn.tsState == "NeedsMachineAuth", paused = on && wifi.paused, wifiName = wifi.name) { openTailscale(it) }
                     }
+                    if (nbHome) HomeRow(setup.home, tailscale = false, title = vpn.nb?.networks?.joinToString(", ")?.ifEmpty { null } ?: "Your NetBird network",
+                        lit = on, signIn = false, devices = null, approval = false, via = "NetBird") {}
                 }
                 if (setup.activeRoutes.count { !it.imported && it.loc.provider == "nord" } > 6) item(key = "note") {
                     Text(
@@ -1128,9 +1132,10 @@ internal fun homeRows(home: Home): List<Pair<Boolean, String>> {
 @Composable
 private fun HomeRow(
     home: Home, tailscale: Boolean, title: String, lit: Boolean, signIn: Boolean, devices: Int?, approval: Boolean,
-    paused: Boolean = false, wifiName: String? = null, open: (Boolean) -> Unit,
+    paused: Boolean = false, wifiName: String? = null, via: String? = null, open: (Boolean) -> Unit,
 ) {
-    val line = homeLine(tailscale, home.wg?.endpoint?.substringBeforeLast(':'), signIn, devices, approval, paused, wifiName)
+    // [via]: the line of a home [homeLine] doesn't know (NetBird).
+    val line = via ?: homeLine(tailscale, home.wg?.endpoint?.substringBeforeLast(':'), signIn, devices, approval, paused, wifiName)
     // Paused on a trusted Wi-Fi the Home tunnel carries nothing: the row is drawn as one that isn't lit.
     val inUse = lit && !(paused && !tailscale)
     val stacked = LocalDensity.current.fontScale >= 1.5f
