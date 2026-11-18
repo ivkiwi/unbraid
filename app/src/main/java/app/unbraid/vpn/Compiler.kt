@@ -14,6 +14,7 @@ import app.unbraid.data.OvpnLink
 import app.unbraid.data.Socks5Link
 import app.unbraid.data.SsLink
 import app.unbraid.data.TsLink
+import app.unbraid.data.NbLink
 import app.unbraid.data.validWgKey
 import app.unbraid.data.WgLink
 import app.unbraid.data.Route
@@ -52,6 +53,7 @@ object Compiler {
     const val TUN_PREFIX = 30
     /** The address in the tunnel the engine answers the phone's lookups on: Android's DNS server, the peer beside [TUN_ADDR]. */
     const val TUN_DNS = "172.19.0.2"
+    const val NB_TAG = "home-nb"
     /** Apps set to Direct that pass through unbraid for its filter, as one group of app rules. */
     private const val FILTERED = "direct+filter"
     private val LAN = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32")
@@ -100,6 +102,10 @@ object Compiler {
         val socksBridges: Map<String, SocksBridge> = emptyMap(),
         /** The name this phone shows in the tailnet ([TsLogin.phoneName] checked it); null = "unbraid". */
         val tsName: String? = null,
+        /** NetBird's network (100.x.0.0/16) and the networks behind its routing peers, as it reports them. */
+        val nbNetworks: List<String> = emptyList(),
+        /** NetBird's peers' DNS names ("nas.netbird.cloud"), answered by its DNS server only by exact name. */
+        val nbNames: List<String> = emptyList(),
     ) {
         private val socksPolicy by lazy {
             if (setup.routes.none { it.socks5 != null }) SocksPolicy()
@@ -193,7 +199,7 @@ object Compiler {
 
     private fun shared(s: Setup, links: Map<String, Link>, blocked: Set<String>, routed: List<Route>): Map<String, String> {
         val owners = HashMap<String, String>()
-        val routes = routed.filter { it.tsExit == null && it.id !in blocked }
+        val routes = routed.filter { !it.meshExit && it.id !in blocked }
         require(clashes(s, links, routed).isEmpty()) { CLASH } // [LinkPicker] blocks them first
         return routes.associate { r ->
             val link = links[r.id] ?: error("No server for ${r.name}")
@@ -266,10 +272,11 @@ object Compiler {
         // Its own app is an exception inside the tunnel: what Android can't name the app of may be that app's, and would loop.
         val socksDefault = s.defaultRoute in socksIds
         require(active.mapNotNull { it.tsExit }.distinct().size <= 1) { "Tailscale allows one exit node at a time. Use the same node for every Tailscale route." }
+        require(active.mapNotNull { it.nbExit }.distinct().size <= 1) { "NetBird uses one exit node at a time. Use the same node for every NetBird route." }
         // Tailscale-exit routes have no tunnel of their own: they ride the Tailscale endpoint, whose exit node is set below.
         // Routes that resolve to the same server with the same credentials share one tunnel: two with one key would fight over it.
         val shared = shared(s, i.links, blocked, activeRoutes)
-        val tag = { id: String -> if (id == DIRECT || id == FILTERED) "direct" else if (s.route(id)?.tsExit != null) TS_TAG else shared[id] ?: "r-$id" }
+        val tag = { id: String -> if (id == DIRECT || id == FILTERED) "direct" else if (s.route(id)?.tsExit != null) TS_TAG else if (s.route(id)?.nbExit != null) NB_TAG else shared[id] ?: "r-$id" }
         val tsDomains = tsDomains(s.home, i.tsSuffix)
         // OpenVPN routes use the DNS their server pushes, except NordVPN's own routes: those keep Nord's
         // (Threat Protection) resolvers through the tunnel.
@@ -288,8 +295,14 @@ object Compiler {
         }
         // An exit keeps the endpoint running, but only the home toggle grants every app tailnet access.
         val homeTs = s.home.tailscale
+        // The same for NetBird: its peers and routed networks for every app only with the home toggle on.
+        val nb = s.netbird
+        val homeNb = nb && s.home.netbird
+        val (nbNets, nbNames) = if (homeNb) nbUsed(i.nbNetworks, i.nbNames) else emptyList<String>() to emptyList<String>()
         // A filter that lives in a home network is asked through that tunnel, as any connection to its address goes.
-        val filterVia = filter?.let { homeVia(s, it, tsDomains) }
+        val filterVia = filter?.let { homeVia(s, it, tsDomains, nbNets, nbNames) }
+        // A filter reached by name through a home tunnel is looked up with that tunnel's own DNS.
+        val viaBoot = if (filterVia == NB_TAG) "dns-netbird" else "dns-tailnet"
         // A route on its OpenVPN server's pushed DNS asks that tunnel's one DNS server (the engine allows one per tunnel).
         val ovpnDns = { id: String -> i.links[id] is OvpnLink && s.route(id)?.let(pushedDns) == true }
         // A filter reached by name, on an imported OpenVPN route, is looked up with that tunnel's pushed DNS (it may only be known there).
@@ -319,7 +332,7 @@ object Compiler {
         val defaultDns = if (directFiltered && !defaultBlocked) "dns-filter" else if (s.defaultRoute == DIRECT || defaultBlocked || active.isEmpty()) "local" else dnsFor(s.defaultRoute)
         // Every tunnel the app can test, with the DNS of a route on it; Tailscale even without an exit route (its nodes).
         val probeTags = active.groupBy { tag(it.id) }.mapValues { (_, rs) -> dnsFor(rs.first().id) }.toMutableMap()
-            .apply { if (s.tailscale) putIfAbsent(TS_TAG, defaultDns); if (app.unbraid.BuildConfig.DEBUG) put("direct", "local") } // debug: the line itself, for comparisons
+            .apply { if (s.tailscale) putIfAbsent(TS_TAG, defaultDns); if (nb) putIfAbsent(NB_TAG, defaultDns); if (app.unbraid.BuildConfig.DEBUG) put("direct", "local") } // debug: the line itself, for comparisons
         // Apps with their own route, grouped. Direct only appears here under lockdown (otherwise excluded at OS level); also
         // on the Direct default while that asks the filter, as those apps' lookups go to the phone's DNS.
         val perApp = s.apps.entries.groupBy({ if (it.key in through) FILTERED else it.value }, { it.key }).toSortedMap()
@@ -351,6 +364,8 @@ object Compiler {
                     add(obj("ip_cidr" to ranges, "outbound" to "home-wg"))
                 }
             }
+            // Before the tailnet: NetBird's network is a part of the same 100.64.0.0/10.
+            if (nbNets.isNotEmpty()) add(obj("ip_cidr" to JsonArray(nbNets.map(::JsonPrimitive)), "outbound" to NB_TAG))
             if (homeTs) add(obj("ip_cidr" to JsonArray((listOf(TAILNET) + homeSubnets(s)).map(::JsonPrimitive)), "outbound" to TS_TAG))
             if (s.prefs.lan) add(obj("ip_cidr" to JsonArray(LAN.map(::JsonPrimitive)), "outbound" to "direct"))
         }
@@ -457,7 +472,7 @@ object Compiler {
                         val boot = "boot-${tag(r.id)}"
                         val own = obj("type" to if (tcpDns(r.id)) "tcp" else "udp", "tag" to "dns-r-${r.id}", "server" to dnsServer(s, r, i.links[r.id]), "detour" to tag(r.id))
                         if (filter == null || !filterRoutes) add(own) else if (filterVia != null) {
-                            add(filterDns(filter, "dns-r-${r.id}", filterVia, "dns-tailnet"))
+                            add(filterDns(filter, "dns-r-${r.id}", filterVia, viaBoot))
                             // The same filter asked straight on the network, for the trusted Wi-Fi: nothing changed but the tunnel.
                             if (filterLan) add(filterDns(filter, "dns-r-${r.id}-lan", "direct", "local"))
                         } else {
@@ -471,7 +486,7 @@ object Compiler {
                     }
                     // Direct traffic the filter applies to goes to it straight, not through a tunnel.
                     if (filter != null && directSitesFiltered) {
-                        add(filterDns(filter, "dns-filter", filterVia ?: "direct", if (filterVia != null) "dns-tailnet" else "local"))
+                        add(filterDns(filter, "dns-filter", filterVia ?: "direct", if (filterVia != null) viaBoot else "local"))
                         if (filterLan) add(filterDns(filter, "dns-filter-lan", "direct", "local"))
                     }
                     active.filter { ovpnDns(it.id) }.map { tag(it.id) }.distinct().forEach { t ->
@@ -479,6 +494,7 @@ object Compiler {
                         add(obj("type" to "openvpn", "tag" to "dns-ovpn-$t", "endpoint" to t, "accept_default_resolvers" to true, "fallback_server" to "9.9.9.9"))
                     }
                     if (homeTs) add(obj("type" to "tailscale", "tag" to "dns-tailnet", "endpoint" to TS_TAG, "accept_default_resolvers" to false))
+                    if (nbNames.isNotEmpty()) add(obj("type" to "netbird", "tag" to "dns-netbird", "endpoint" to NB_TAG))
                 }
                 putJsonArray("rules") {
                     // Block comes first: no name is looked up for a blocked app, nor a blocked website's for anyone, except a
@@ -490,6 +506,14 @@ object Compiler {
                         add(obj("package_name" to companionPackages, "domain_suffix" to arr(*ruleNames.toTypedArray()), "action" to "reject"))
                     if (socksCompanions.isNotEmpty()) add(obj("package_name" to companionPackages, "server" to "local"))
                     for ((id, names) in runs) if (id == BLOCK) add(banned(names))
+                    // Exact names only: a self-hosted NetBird may use any domain, and its server answers nothing but its peers.
+                    // As for the tailnet's names below: an unidentified app may be blocked, and NetBird's own lookups have no TUN inbound.
+                    if (nbNames.isNotEmpty()) {
+                        val netbirdNames = "domain" to arr(*nbNames.toTypedArray())
+                        if (barred.isNotEmpty()) add(obj("type" to "logical", "mode" to "and",
+                            "rules" to JsonArray(unnamed + obj(netbirdNames)), "action" to "reject"))
+                        add(obj(netbirdNames, "server" to "dns-netbird"))
+                    }
                     // The tailnet's own names come before any rule's: a MagicDNS suffix a rule's ending covers (a Headscale
                     // suffix under a rule for the name above it) stays with the tailnet, which answers those names already.
                     if (homeTs && tsDomains.isNotEmpty()) {
@@ -585,7 +609,7 @@ object Compiler {
                     if (s.prefs.lan && !i.lockdown && (barred.isEmpty() || !s.prefs.blockLan)) {
                         // LAN never enters the tunnel: Android sends it straight to Wi-Fi. Home subnets reached
                         // through a tunnel stay routed, because the more specific route wins.
-                        val home = (if (homeTs) homeSubnets(s) else emptyList()) + (homeWg?.let(::homeCidrs) ?: emptyList())
+                        val home = (if (homeTs) homeSubnets(s) else emptyList()) + nbNets + (homeWg?.let(::homeCidrs) ?: emptyList())
                         put("route_address", JsonArray((listOf("0.0.0.0/0") + home).map(::JsonPrimitive)))
                         // Android applies exclusions after inclusions, so an exclusion equal to a home prefix would win.
                         put("route_exclude_address", JsonArray((LAN - home.toSet()).map(::JsonPrimitive)))
@@ -608,7 +632,7 @@ object Compiler {
                         is WgLink -> add(wg(tag(r.id), l.peer, r.name, r.via?.takeIf { !r.viaNative }?.let { v -> shared[v] ?: error("${r.name}: its Via isn't connected") }))
                         // Keeps the pushed DNS if any route on this tunnel uses it, not only the route that owns it.
                         is OvpnLink -> Manual.ovpnEndpoint(tag(r.id), l.profile).let { e -> add(if (active.any { tag(it.id) == tag(r.id) && (ovpnDns(it.id) || ovpnBoot(it.id)) }) openVpn(e) else e) }
-                        is Socks5Link, is SsLink, is TsLink -> Unit
+                        is Socks5Link, is SsLink, is TsLink, is NbLink -> Unit
                     }
                 }
                 homeWg?.let { add(wg("home-wg", it.copy(mtu = minOf(it.mtu, app.unbraid.data.MTU_MIN)), "the home network")) }
@@ -620,6 +644,19 @@ object Compiler {
                     s.home.tsAuthKey?.let { put("auth_key", it) }
                     tsControl?.let { put("control_url", it.url) }
                     tsExit?.let { put("exit_node", it); put("exit_node_allow_lan_access", s.prefs.lan) }
+                })
+                if (nb) add(buildJsonObject {
+                    put("type", "netbird"); put("tag", NB_TAG)
+                    val url = s.home.nbManagementUrl!!
+                    // Over plain HTTP a network attacker could act as the management server and hand out the network.
+                    require(url.startsWith("https://")) { "NetBird needs an https:// management address. Change it in Settings." }
+                    put("management_url", url)
+                    s.home.nbSetupKey?.let { put("setup_key", it) }
+                    // Checked here so the engine's error for a bad key can't quote it.
+                    require(validWgKey(s.home.nbPrivateKey!!)) { "Invalid NetBird key. Sign out of NetBird in Settings and sign in again." }
+                    put("private_key", s.home.nbPrivateKey)
+                    put("hostname", "unbraid")
+                    s.nbExit?.let { put("exit_node", it) }
                 })
             }
             putJsonArray("outbounds") {
@@ -645,7 +682,7 @@ object Compiler {
                     // The tunnels carry the phone's own connections and their replies, never new ones a server or peer
                     // opens: those would reach the phone, its network and the home network through another route.
                     val tunnels = active.filter { shared[it.id] == "r-${it.id}" && (i.links[it.id] is WgLink || i.links[it.id] is OvpnLink) }.map { tag(it.id) } +
-                        listOfNotNull("home-wg".takeIf { homeWg != null }, TS_TAG.takeIf { ts })
+                        listOfNotNull("home-wg".takeIf { homeWg != null }, TS_TAG.takeIf { ts }, NB_TAG.takeIf { nb })
                     if (tunnels.isNotEmpty()) add(obj("inbound" to JsonArray(tunnels.map(::JsonPrimitive)), "action" to "reject"))
                     // An app on Block gets nothing, on any route: before its lookups are taken over, the home network, the LAN, a
                     // website's route and its own.
@@ -834,12 +871,15 @@ object Compiler {
     }
 
     /**
-     * The home tunnel that reaches DNS server [d], or null when it is out on the internet: the home WireGuard tunnel or
-     * the tailnet for an address inside it, the tailnet for a name its DNS answers ([tsDomains]). The same order as for
-     * an app's connection to that address. The local network is left out: there the address is whoever holds it.
+     * The home tunnel that reaches DNS server [d], or null when it is out on the internet: the home WireGuard tunnel,
+     * NetBird or the tailnet for an address inside it, NetBird or the tailnet for a name their DNS answers ([nbNames],
+     * [tsDomains]). The same order as for an app's connection to that address. The local network is left out: there
+     * the address is whoever holds it.
      */
-    fun homeVia(s: Setup, d: Filters.Dns, tsDomains: List<String> = listOfNotNull(if (officialTs(s.home)) "ts.net" else s.home.tsSuffixAllowed)): String? = when {
+    fun homeVia(s: Setup, d: Filters.Dns, tsDomains: List<String> = listOfNotNull(if (officialTs(s.home)) "ts.net" else s.home.tsSuffixAllowed),
+                nbNets: List<String> = emptyList(), nbNames: List<String> = emptyList()): String? = when {
         s.home.wg?.let(::homeCidrs).orEmpty().any { within(d.ip, it) } -> "home-wg"
+        nbNets.any { within(d.ip, it) } || Filters.byName(d) && d.ip.lowercase().trimEnd('.') in nbNames -> NB_TAG
         !s.home.tailscale -> null
         (homeSubnets(s) + TAILNET).any { within(d.ip, it) } || Filters.byName(d) && tsDomains.any { d.ip.endsWith(".$it") } -> TS_TAG
         else -> null
@@ -947,6 +987,13 @@ object Compiler {
     /** A MagicDNS suffix as Tailscale reports it ("tail1234.ts.net." or a Headscale base domain), or null if unusable. */
     fun tsSuffix(raw: String?): String? = raw?.trim()?.lowercase()?.trim('.')?.takeIf { it.matches(DOMAIN) && it != "ts.net" }
 
+    /** What the rules use of NetBird's map: its private networks as Android routes them, and its peers' usable names. */
+    fun nbUsed(networks: List<String>, names: List<String>) =
+        networks.mapNotNull(::canonical).filter(::isPrivate).distinct() to names.mapNotNull(::nbName).distinct()
+
+    /** A NetBird peer's DNS name as it reports it ("nas.netbird.cloud."), or null if unusable. */
+    fun nbName(raw: String?): String? = raw?.trim()?.lowercase()?.trim('.')?.takeIf { it.matches(DOMAIN) }
+
     /** Tailscale's own control server (none set, or one on tailscale.com) rather than a Headscale. */
     fun officialTs(h: Home) = h.tsControlUrl == null ||
         TsLogin.control(h.tsControlUrl)?.host?.let(TsLogin::tailscaleHost) == true
@@ -999,6 +1046,7 @@ object Compiler {
         is SsLink -> listOf("ss", l.profile.server, l.profile.port.toString(), l.profile.method, sha(l.profile.password), l.profile.plugin.orEmpty(), sha(l.profile.pluginOpts.orEmpty()))
         is Socks5Link -> listOf("socks5", r.id)
         is TsLink -> listOf("ts")
+        is NbLink -> listOf("nb")
     }.joinToString("|")
 
     private fun wgIdentity(p: WgPeer) = listOf(p.endpoint.lowercase(), p.publicKey, sha(p.privateKey)).joinToString("|")
@@ -1018,7 +1066,7 @@ object Compiler {
     private fun clashes(s: Setup, links: Map<String, Link>, routed: List<Route>): Set<String> {
         val seen = HashMap<String, String>().apply { s.home.wg?.let { put(wgIdentity(it), "home") } }
         val active by lazy { routed.map { it.id } }
-        return routed.filter { it.tsExit == null }.mapNotNullTo(HashSet()) { r ->
+        return routed.filter { !it.meshExit }.mapNotNullTo(HashSet()) { r ->
             val p = (links[r.id] as? WgLink)?.peer ?: return@mapNotNullTo null
             // The same key on the same server by another path (Via or not) clashes too.
             val key = wgKey(p) + "|via=" + r.via.orEmpty()
