@@ -75,15 +75,23 @@ object FakePool {
      * After a failed change ([move] false) what may have changed since is read again as [Compiler.Input] reads it now:
      * tailnet DNS authority as saved ([tsSuffixAllowed]), the tailnet's DNS suffix and Android's Block setting. A move
      * and its retry keep what runs: a change the engine refused before the old one was given up stays refused.
+     * Either way never as a NetBird account signed out of or replaced since ([nbAccount], the saved one): NetBird is
+     * left out and its routes wait, as they would on a reload.
      */
     fun restoreInput(last: Compiler.Input, block: Int?, spent: Int?, probe: Pair<Int, String>, tsSuffixAllowed: String?, tsSuffix: String?,
-                     lockdown: Boolean, tsLoginPending: Boolean, move: Boolean, verify: (Setup) -> Setup = { it }, socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(), kin: (Setup) -> Set<String>): Compiler.Input {
+                     lockdown: Boolean, tsLoginPending: Boolean, move: Boolean, verify: (Setup) -> Setup = { it }, socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
+                     nbAccount: String? = last.setup.home.nbAccount, kin: (Setup) -> Set<String>): Compiler.Input {
         val checked = verify(last.setup)
-        val setup = if (move) checked else checked.copy(home = checked.home.copy(tsSuffixAllowed = tsSuffixAllowed))
+        val sameNb = nbAccount == last.setup.home.nbAccount
+        val nbGone = if (sameNb) emptySet() else last.setup.routes.filter { it.nbExit != null }.mapTo(HashSet()) { it.id }
+        val home = (if (move) checked.home else checked.home.copy(tsSuffixAllowed = tsSuffixAllowed))
+            .let { if (sameNb) it else it.copy(netbird = false, nbManagementUrl = null, nbSetupKey = null, nbPrivateKey = null) }
+        val setup = checked.copy(home = home)
         val blockNetwork = if (move) last.lockdown || lockdown && last.socksBridges.isNotEmpty() else lockdown
-        return Compiler.Input(setup, last.links, last.selfPackage, blockNetwork, last.tsDir, last.cacheFile, if (move) last.tsSuffix else tsSuffix, probe,
-            block ?: restoreBlock(last.fakeBlock, spent), last.blocked, last.tsLoginPending && tsLoginPending, last.blockedKin + runCatching { kin(setup) }.getOrDefault(emptySet()), socksBridges = retainedBridges(last.socksBridges, socksBridges),
-            tsName = last.tsName) // the name the restored engine ran with: the tailnet never sees it flip
+        return Compiler.Input(setup, last.links - nbGone, last.selfPackage, blockNetwork, last.tsDir, last.cacheFile, if (move) last.tsSuffix else tsSuffix, probe,
+            block ?: restoreBlock(last.fakeBlock, spent), last.blocked + nbGone, last.tsLoginPending && tsLoginPending, last.blockedKin + runCatching { kin(setup) }.getOrDefault(emptySet()), socksBridges = retainedBridges(last.socksBridges, socksBridges),
+            tsName = last.tsName, // the name the restored engine ran with: the tailnet never sees it flip
+            nbNetworks = if (sameNb) last.nbNetworks else emptyList(), nbNames = if (sameNb) last.nbNames else emptyList())
     }
 
     /**
@@ -121,7 +129,7 @@ object FakePool {
     private fun blockRoutes(input: Compiler.Input, drop: Set<String>): Compiler.Input {
         if (drop.isEmpty()) return input
         return Compiler.Input(input.setup, input.links - drop, input.selfPackage, input.lockdown, input.tsDir, input.cacheFile,
-            input.tsSuffix, input.probe, input.fakeBlock, input.blocked + drop, input.tsLoginPending, input.blockedKin, input.socksBridges, tsName = input.tsName)
+            input.tsSuffix, input.probe, input.fakeBlock, input.blocked + drop, input.tsLoginPending, input.blockedKin, input.socksBridges, tsName = input.tsName, nbNetworks = input.nbNetworks, nbNames = input.nbNames)
     }
 
     /**
@@ -140,7 +148,7 @@ object FakePool {
         val held = !input.setup.prefs.tailnetDns || input.setup.home.tsDns == saved.home.tsDns && saved.prefs.tailnetDns
         if (held && rules == running(input)) return input
         return Compiler.Input(input.setup.copy(prefs = input.setup.prefs.copy(dnsRules = rules, tailnetDns = false)), input.links, input.selfPackage, input.lockdown, input.tsDir,
-            input.cacheFile, input.tsSuffix, input.probe, input.fakeBlock, input.blocked, input.tsLoginPending, input.blockedKin, input.socksBridges, tsName = input.tsName)
+            input.cacheFile, input.tsSuffix, input.probe, input.fakeBlock, input.blocked, input.tsLoginPending, input.blockedKin, input.socksBridges, tsName = input.tsName, nbNetworks = input.nbNetworks, nbNames = input.nbNames)
     }
 
     /** Whether [input] runs rules other than [ruled] would, a removed one too: a failed change then restarts on [ruled], once. */

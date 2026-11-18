@@ -18,6 +18,7 @@ import app.unbraid.data.Socks5Link
 import app.unbraid.data.SsHop
 import app.unbraid.data.SsLink
 import app.unbraid.data.TsLink
+import app.unbraid.data.NbLink
 import app.unbraid.data.WgLink
 import app.unbraid.data.disguise
 
@@ -175,6 +176,8 @@ object LinkPicker {
                 r.ovpn != null -> OvpnLink(Server(r.ovpn.name, r.ovpn.name, "", "", 0), r.ovpn)
                 r.ss != null -> SsLink(Server(r.ss.name, r.ss.server, r.ss.server, "", 0), r.ss)
                 r.tsExit != null -> TsLink(Server(r.name, r.tsExit, "", "", 0))
+                // Signed out of NetBird: the route waits for it, as one of a provider signed out of.
+                r.nbExit != null -> if (setup.home.netbirdReady) NbLink(Server(r.name, r.nbExit, "", "", 0)) else throw AuthException("Sign in to NetBird in Settings for ${r.name}")
                 else -> {
                     val provider = providers(r.loc.provider)
                     val before = appliedAccounts[r.loc.provider]

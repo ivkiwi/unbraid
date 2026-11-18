@@ -136,8 +136,8 @@ data class Socks5Profile(
 }
 
 /**
- * One exit. Exactly one source: a provider [loc], an imported [wg]/[ovpn]/[ss]/[socks5] server, or [tsExit] — a Tailscale
- * exit node (name or 100.x address) reached through the built-in Tailscale client.
+ * One exit. Exactly one source: a provider [loc], an imported [wg]/[ovpn]/[ss]/[socks5] server, [tsExit] — a Tailscale
+ * exit node (name or 100.x address) reached through the built-in Tailscale client — or [nbExit], a NetBird exit node.
  */
 @Serializable
 data class Route(
@@ -149,6 +149,10 @@ data class Route(
     val tsExit: String? = null,
     /** Display name of the [tsExit] node; [tsExit] itself holds its tailnet IP so similarly named nodes can't be confused. */
     val tsName: String? = null,
+    /** A NetBird exit node by its network ID, reached through the built-in NetBird client. */
+    val nbExit: String? = null,
+    /** Display name of the [nbExit] node (its routing peer). */
+    val nbName: String? = null,
     val hue: Int = 0,
     /**
      * The provider's own blocking (NordVPN Threat Protection Lite, IVPN AntiTracker…) for this route only: null follows
@@ -175,21 +179,23 @@ data class Route(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val wgIdentity: WgIdentity? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val socks5: Socks5Profile? = null,
 ) {
-    val name get() = wg?.name ?: ovpn?.name ?: ss?.name ?: socks5?.name ?: tsName ?: tsExit ?: loc.country ?: loc.automaticLabel
-    val code get() = when { wg != null -> "WG"; ovpn != null -> "OV"; ss != null -> "SS"; socks5 != null -> "S5"; tsExit != null -> "TS"; else -> loc.code }
+    val name get() = wg?.name ?: ovpn?.name ?: ss?.name ?: socks5?.name ?: tsName ?: tsExit ?: nbName ?: nbExit ?: loc.country ?: loc.automaticLabel
+    val code get() = when { wg != null -> "WG"; ovpn != null -> "OV"; ss != null -> "SS"; socks5 != null -> "S5"; tsExit != null -> "TS"; nbExit != null -> "NB"; else -> loc.code }
     /** Slashes on the route's chip: two when it goes through another route first, so a Via route reads at a glance. */
     val hops get() = if (via != null) 2 else 1
     /** Not tied to a provider account. */
-    val imported get() = wg != null || ovpn != null || ss != null || socks5 != null || tsExit != null
+    val imported get() = wg != null || ovpn != null || ss != null || socks5 != null || tsExit != null || nbExit != null
+    /** An exit node of the built-in Tailscale or NetBird client: no tunnel or keys of its own. */
+    val meshExit get() = tsExit != null || nbExit != null
     val checksInternet: Boolean get() = when {
-        tsExit != null || !imported -> false
+        meshExit || !imported -> false
         checkInternet != null -> checkInternet
         ss != null || socks5 != null -> true
         wg != null -> wg.allowedIps.any { it == "0.0.0.0/0" || it == "::/0" }
         else -> ovpn?.config?.lineSequence()?.any { it.trim().startsWith("redirect-gateway", ignoreCase = true) } == true
     }
     /** Who carries this route: the provider, or the kind of own server. */
-    val source get() = when { wg != null -> "WireGuard"; ovpn != null -> "OpenVPN"; ss != null -> "Shadowsocks"; socks5 != null -> "SOCKS5"; tsExit != null -> "Tailscale"; else -> Providers.short(loc.provider) }
+    val source get() = when { wg != null -> "WireGuard"; ovpn != null -> "OpenVPN"; ss != null -> "Shadowsocks"; socks5 != null -> "SOCKS5"; tsExit != null -> "Tailscale"; nbExit != null -> "NetBird"; else -> Providers.short(loc.provider) }
 }
 
 @Serializable
@@ -215,12 +221,31 @@ data class Home(
      * the sign-in: never in a backup. Cleared when the home peer is removed or replaced.
      */
     val trustedWifi: List<String> = emptyList(),
+    /** NetBird's peers and routed networks for every app; its exit nodes need sign-in only ([netbirdReady]). */
+    val netbird: Boolean = false,
+    /** NetBird management server (https://), self-hosted or NetBird's own. */
+    val nbManagementUrl: String? = null,
+    /**
+     * NetBird setup key: registers this device when its management server doesn't know it yet. Erased once NetBird ran
+     * with it ([app.unbraid.vpn.UnbraidVpn]): from then on the device key alone signs in.
+     */
+    val nbSetupKey: String? = null,
+    /**
+     * This device's NetBird WireGuard key, made on the phone ([WgKeys]). Kept here, sealed with the rest of the setup and
+     * never in a backup, so NetBird itself keeps nothing on disk.
+     */
+    val nbPrivateKey: String? = null,
 ) {
     /**
      * These settings with the pause kept only while [wg] is the same peer as in [old]: another peer (its public key
      * changed) can't be trusted where the old one was, while an edited endpoint or name keeps them.
      */
     fun trustFollowing(old: Home) = if (wg?.publicKey == old.wg?.publicKey) this else copy(pauseOnWifi = false, trustedWifi = emptyList())
+    /** NetBird can start: a management server and this device's key are set (a setup key only until it is registered). */
+    val netbirdReady get() = nbManagementUrl != null && nbPrivateKey != null
+    /** Which NetBird account (server and device) this is, without the key itself; null when signed out. */
+    val nbAccount get() = if (!netbirdReady) null else java.security.MessageDigest.getInstance("SHA-256")
+        .digest("$nbManagementUrl\n$nbPrivateKey".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 }
 
 /**
@@ -310,7 +335,7 @@ fun OvpnProfile.withoutSecrets() = OvpnProfile(name, "")
 fun SsProfile.withoutSecrets() = copy(password = "", pluginOpts = null)
 fun Socks5Profile.withoutSecrets() = copy(username = "", password = "", needsConfirmation = true)
 fun OwnServer.withoutSecrets() = copy(wg = wg?.withoutSecrets(), ovpn = ovpn?.withoutSecrets(), ss = ss?.withoutSecrets(), socks5 = socks5?.withoutSecrets(), keyless = true)
-fun Route.withoutSecrets() = if (!imported || tsExit != null) this else copy(wg = wg?.withoutSecrets(), ovpn = ovpn?.withoutSecrets(), ss = ss?.withoutSecrets(), socks5 = socks5?.withoutSecrets(), keyless = true)
+fun Route.withoutSecrets() = if (!imported || meshExit) this else copy(wg = wg?.withoutSecrets(), ovpn = ovpn?.withoutSecrets(), ss = ss?.withoutSecrets(), socks5 = socks5?.withoutSecrets(), keyless = true)
 
 /**
  * A saved setup: a default exit and the apps' chosen routes. An app with an entry in [apps] chose that route, also when it
@@ -386,8 +411,10 @@ fun String.takeGraphemes(n: Int): String = chars(this).let { b -> var end = 0; r
  * 11: local name rules (own or the tailnet's), dropped the same way by a build from before them; only a setup that has one is saved as 11.
  * 12: profiles by Wi-Fi name ([Setup.perWifi], [Setup.onWifi]), which a build from before them would switch by without;
  * only a setup with the switch on or a named rule is saved as 12.
+ * 13 (this fork): NetBird exit routes, which a build from before them would take for provider routes; only a setup that
+ * has one is saved as 13. The fork's builds on 3.2.2 saved them as 5, which reads the same.
  */
-const val VERSION = 12
+const val VERSION = 13
 
 @Serializable
 data class Setup(
@@ -698,13 +725,18 @@ data class Setup(
     val tsExit get() = activeRoutes.firstNotNullOfOrNull { it.tsExit }
     /** Tailscale runs for home access or for an exit-node route. */
     val tailscale get() = home.tailscale || tsExit != null
+    /** The NetBird exit node in use, if any active route goes out through one (NetBird uses one at a time). */
+    val nbExit get() = activeRoutes.firstNotNullOfOrNull { it.nbExit }
+    /** NetBird runs for its peers and networks or for an exit-node route, once it can sign in. */
+    val netbird get() = (home.netbird || nbExit != null) && home.netbirdReady
     /** Nothing goes through a VPN (Direct default, no app on a route, no home tunnel): running protects nothing. */
-    val directOnly get() = defaultRoute == DIRECT && (apps.values + Sites.applied(this).values).all { it == DIRECT } && home.wg == null && !home.tailscale
+    val directOnly get() = defaultRoute == DIRECT && (apps.values + Sites.applied(this).values).all { it == DIRECT } && home.wg == null && !home.tailscale && !home.netbird
 
     /** Website [site] (as [Sites.clean] gives it) on route [routeId], or with no route of its own (null), in profile [name] ([editing]). */
     fun site(name: String?, site: String, routeId: String?) = editing(name) { it.copy(sites = if (routeId == null) it.sites - site else it.sites + (site to routeId)) }
 
     /**
+     * Format 13 (this fork) with a NetBird exit route.
      * Format 10 protects Disguise: Shadowsocks, which builds before it would run as plain WireGuard.
      * Format 9 protects a local proxy as a default, which builds before it refuse to load. Format 8 protects the UDP opt-in from older readers. Format 7 protects local proxy settings from being read as a provider route. Format 6 keeps restore deadlines.
      * Format 5 for signer-gated app choices, including legacy grants awaiting approval. Format 4 with a
@@ -712,7 +744,9 @@ data class Setup(
      * them still opens in a build from before them. An older build would drop them: send a Via route straight to its
      * server, drop the websites, and take a blocked app for one on a route that is gone.
      */
+    // The lowest version that reads it right: an app older than NetBird routes would take one for a provider route.
     val stamped get() = copy(version = when {
+        routes.any { it.nbExit != null } -> 13
         perWifi || onWifi.isNotEmpty() -> 12
         prefs.dnsRules.isNotEmpty() || home.tsDns?.routes.orEmpty().isNotEmpty() -> 11
         opts.values.any { it[DISGUISE_OPT] == "shadowsocks" } -> 10
