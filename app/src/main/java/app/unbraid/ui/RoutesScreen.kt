@@ -308,6 +308,7 @@ internal fun where(r: Route, live: Map<String, Server>) = when {
     r.ss != null -> "Shadowsocks"
     r.socks5 != null -> if (r.socks5.allowUdp) "Proxy server" else "Proxy server · no UDP"
     r.tsExit != null -> "Tailscale exit node"
+    r.nbExit != null -> "NetBird exit node"
     else -> listOfNotNull(
         r.source,
         NordGroups.firstOrNull { it.first != null && it.first == r.loc.group }?.second.takeIf { r.loc.provider == "nord" },

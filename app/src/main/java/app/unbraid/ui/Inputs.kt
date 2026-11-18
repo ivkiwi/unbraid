@@ -89,6 +89,7 @@ private fun liveLocalNetworkReason(setup: Setup, lockdown: Boolean): String? = w
     // Casting and printers stop altogether while Block connections without VPN is on; a relay is milder, so this wins.
     lockdown && setup.prefs.lan -> "Printers, casting and network drives need it while Block connections without VPN is on."
     setup.tailscale -> "Lets Tailscale reach devices on this network directly, not through a slower relay."
+    setup.netbird -> "Lets NetBird reach its server and devices on this network directly, not through a slower relay."
     setup.home.wg != null -> "Needed to reach a home tunnel on this network."
     setup.routes.any { it.onLan() } -> LAN_SERVER_REASON
     // As with lockdown above, Compiler keeps LAN traffic in the tunnel when it has to block it for an app.
