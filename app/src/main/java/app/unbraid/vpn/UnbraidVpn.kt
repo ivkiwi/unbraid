@@ -1088,6 +1088,9 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         lastGood = json
     }
 
+    /** The engine runs a NetBird account signed out of or replaced since ([FakePool.restoreInput] leaves it out). Caller holds [lock]. */
+    private fun staleNb() = lastInput?.setup?.let { it.netbird && it.home.nbAccount != store.setup.value.home.nbAccount } == true
+
     private var pool: Job? = null
     /** Said once per block: lookups of new names fail until the next move. */
     private var exhaustedSaid = false
@@ -1117,7 +1120,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
                         FakePool.Outcome.Ran -> if (ranRestores != store.restoreGeneration) lose(RESTORE_REFUSED) else {
                             exhaustedSaid = false; Log.i(TAG, "fake IPs: moved to the next block"); retime()
                         }
-                        FakePool.Outcome.Kept -> Log.w(TAG, "fake IPs: move not started, tried again at the next check")
+                        // Kept as it runs, unless that is a NetBird account signed out of or replaced since: as in [install].
+                        FakePool.Outcome.Kept -> if (staleNb()) lose("Connection lost") else Log.w(TAG, "fake IPs: move not started, tried again at the next check")
                         FakePool.Outcome.Failed -> lose("Connection lost")
                         FakePool.Outcome.Superseded -> lose(RESTORE_REFUSED)
                     }
@@ -1262,9 +1266,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // Likewise a running engine that would answer a saved rule's names the old way: recovered with them refused, once.
         // And one still running a NetBird account signed out of or replaced since: it comes back without that account
         // ([FakePool.restoreInput]), else the VPN stops.
-        val staleNb = lastInput?.setup?.let { it.netbird && it.home.nbAccount != store.setup.value.home.nbAccount } == true
         val outcome = FakePool.afterFailure(restarted || LinkPicker.plainRoutes(store.setup.value, lastInput?.setup, lastInput?.links.orEmpty()).isNotEmpty() ||
-            lastInput?.let { FakePool.unruled(it, store.setup.value) } == true || staleNb,
+            lastInput?.let { FakePool.unruled(it, store.setup.value) } == true || staleNb(),
             { ranRestores == store.restoreGeneration }) { restoreLastGood(srv) }
         restarting = false
         if (outcome == FakePool.Outcome.Superseded || ranRestores != store.restoreGeneration) lose(RESTORE_REFUSED)
