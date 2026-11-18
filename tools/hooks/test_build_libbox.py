@@ -38,9 +38,12 @@ class Helpers(unittest.TestCase):
         self.log = os.path.join(t, "bind.log")
         self.bin = os.path.join(t, "bin")  # first on PATH, holds go and git stubs and stale helpers
         os.makedirs(self.bin)
-        # git: pretend the checkout is already at the pin, and apply every patch.
+        # git: pretend the sing-box and netbird checkouts are already at their pins, and apply every patch.
         exe(os.path.join(self.bin, "git"),
-            '[ "$1" = rev-parse ] && echo %s\nexit 0\n' % self.pin)
+            'case "$*" in\n'
+            ' *netbird*rev-parse*) echo 499a86f4bc4795310ead5f06ecd5907e585acef4 ;;\n'
+            ' rev-parse*) echo %s ;;\n'
+            'esac\nexit 0\n' % self.pin)
         # go: `install` writes helpers into $GOBIN, `version -m` reports STUB_VERSION for them, `list` and
         # `mod download -json` give patch_dependency a module source to copy, `mod edit` is recorded elsewhere.
         exe(os.path.join(self.bin, "go"),
