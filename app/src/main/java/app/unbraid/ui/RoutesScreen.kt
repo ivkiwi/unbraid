@@ -251,7 +251,7 @@ internal fun place(r: Route, live: Map<String, Server>, routes: List<Route> = em
 internal fun viaEntries(s: Setup, r: Route): List<Route> {
     // The setup in use counts even when no profile is (its profile deleted), as for Setup.unlisted.
     val listed = if (s.profiles.isEmpty()) null else s.live.own + s.saved.flatMap { it.own }
-    return s.routes.filter { it.id != r.id && it.via == null && it.tsExit == null && it.socks5 == null && (listed == null || it.id in listed || it.id == r.via) }
+    return s.routes.filter { it.id != r.id && it.via == null && !it.meshExit && it.socks5 == null && (listed == null || it.id in listed || it.id == r.via) }
 }
 
 /**
