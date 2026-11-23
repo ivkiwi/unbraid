@@ -186,6 +186,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         @Volatile var tcpOnly: Set<String> = emptySet()
         /** The setup the engine runs (not the one being edited): stats attribute traffic against it. */
         @Volatile var running: Setup? = null
+        /** The Tailscale exit node the engine runs ([Compiler.tsExit]): none while every Tailscale route is blocked. Set before [running]. */
+        @Volatile var tsExit: String? = null
         /** Loopback port and password of the app's own way into each exit ([Compiler.PROBE]); see [Probe]. */
         @Volatile var probe: Pair<Int, String>? = null
         /** The phone's own network (under the VPN) is metered: mobile data, or Wi-Fi marked so. */
@@ -961,8 +963,9 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         lastInput = input // also when nothing restarted: a move restarts what is applied now
         tunnelDns = runCatching { Compiler.probeDns(json) }.getOrDefault(emptyMap())
         syncWifiTrustLocked()
-        tags = Compiler.shared(setup, LinkPicker.ported(setup, links, portStep), blocked) + setup.activeRoutes.filter { it.tsExit != null }.associate { it.id to Compiler.TS_TAG } +
+        tags = Compiler.shared(setup, LinkPicker.ported(setup, links, portStep), blocked) + setup.activeRoutes.filter { it.tsExit != null && it.id !in blocked }.associate { it.id to Compiler.TS_TAG } +
             setup.activeRoutes.filter { it.nbExit != null && it.id !in blocked }.associate { it.id to Compiler.NB_TAG }
+        tsExit = Compiler.tsExit(setup, blocked)
         val was = running
         running = setup
         val eligibleImports = setup.activeRoutes.filter { it.imported && Health.eligible(it) && it.id in links }.map { it.id }.toSet()
@@ -1956,7 +1959,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         installRetry?.cancel(); installRetry = null
         app.unbraid.data.Mullvad.listChanged = null
         applied = null; rejected = null; lastGood = null; builtInstalls = -1; lastInput = null; probe = null; links = emptyMap(); appliedAccounts = emptyMap()
-        running = null; tags = emptyMap(); tunnelDns = emptyMap(); tcpOnly = emptySet()
+        running = null; tsExit = null; tags = emptyMap(); tunnelDns = emptyMap(); tcpOnly = emptySet()
     }
 
     /** Caller holds [lock]. */
@@ -2165,7 +2168,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
                 openTable(false)
                 forgetLookups(this@UnbraidVpn)
                 failing = emptySet()
-                probe = null; links = emptyMap(); running = null; tags = emptyMap(); tunnelDns = emptyMap(); tcpOnly = emptySet()
+                probe = null; links = emptyMap(); running = null; tsExit = null; tags = emptyMap(); tunnelDns = emptyMap(); tcpOnly = emptySet()
                 // A timed pause still noted, that no Stop and no revoke ended, outlives the service: its note and alarm
                 // carry it to its own end, so the start the alarm brings still finds it ([handle]), and its notice stays
                 // under its own id so the user can still see the pause and disconnect. Its numbering is left as it is:

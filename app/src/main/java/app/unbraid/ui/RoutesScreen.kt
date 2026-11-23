@@ -437,7 +437,7 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
     val exitOf = { id: String ->
         val hidden = !lit || hidesExit(id)
         currentExitReport(exits[id], vpn, id, net?.id, hidden)
-            ?: ExitReport(null, 0, vpn.engine, null, net?.id).takeIf { !hidden && (id in vpn.servers || setup.route(id)?.tsExit != null) }
+            ?: ExitReport(null, 0, vpn.engine, null, net?.id).takeIf { !hidden && id in vpn.servers }
     }
     val pendingOf = { r: ExitReport? -> r != null && r.ip == null && asking }
     // A Mullvad route that stopped answering, or one whose location changed and isn't taken yet: said on its card.
