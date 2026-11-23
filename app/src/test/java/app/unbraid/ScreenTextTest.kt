@@ -369,6 +369,9 @@ class ScreenTextTest {
         assertEquals(listOf("n1"), viaEntries(loose, af.copy(via = null)).map { it.id })
         // Without profiles every route is offered.
         assertEquals(listOf("n1", "n2"), viaEntries(Setup(routes = listOf(shared, orphan, af)), af).map { it.id })
+        // A Tailscale or NetBird exit is never an entry.
+        val mesh = listOf(Route("t", tsExit = "100.101.102.103"), Route("nb", nbExit = "exit-home"))
+        assertEquals(listOf("n1", "n2"), viaEntries(Setup(routes = listOf(shared, orphan, af) + mesh), af).map { it.id })
     }
 
     @Test fun disguiseGreysPortAndJunkOnly() {
