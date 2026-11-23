@@ -1193,7 +1193,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
             // And a running tunnel without the disguise its provider now asks for: never plain while a disguised one is fetched.
             val socksChanged = setup.activeRoutes.any { r -> r.socks5 != null && r != applied?.route(r.id) } ||
                 localExits.keys.any { it !in ready.links }
-            val stopNow = socksChanged || ready.blocked.any { (id, e) -> (e is AuthException || e is LinkPicker.Unsuited) && id in links } ||
+            // And a NetBird account signed out of or replaced: its engine never serves the home network meanwhile.
+            val stopNow = staleNb() || socksChanged || ready.blocked.any { (id, e) -> (e is AuthException || e is LinkPicker.Unsuited) && id in links } ||
                 ready.blocked.keys.any { id -> setup.route(id)?.via != null && (id in links || applied?.let { LinkPicker.movedOnto(it, setup, id) } == true) } ||
                 ready.blocked.keys.any { id -> applied?.let { LinkPicker.movedOntoDisguised(it, setup, id) } == true } ||
                 links.keys.any { id -> setup.route(id)?.via != applied?.route(id)?.via || plain(setup, id) } ||

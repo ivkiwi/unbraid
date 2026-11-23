@@ -404,6 +404,8 @@ fun String.takeGraphemes(n: Int): String = chars(this).let { b -> var end = 0; r
 /**
  * The newest [Setup.version]. 2: every value is written, defaults too (older files left out those equal to a default).
  * 3: website routes or blocked apps, which older builds would not honour; used if no newer format is needed ([Setup.stamped]).
+ * 5 (this fork, also): Via routes, which the fork's NetBird builds on 3.1.1 read as their own format 4 and would send
+ * straight to their server; upstream saves them as 4.
  * 11: local name rules (own or the tailnet's), dropped the same way by a build from before them; only a setup that has one is saved as 11.
  * 12: profiles by Wi-Fi name ([Setup.perWifi], [Setup.onWifi]), which a build from before them would switch by without;
  * only a setup with the switch on or a named rule is saved as 12.
@@ -734,12 +736,13 @@ data class Setup(
      * Format 13 (this fork) with a NetBird exit route.
      * Format 10 protects Disguise: Shadowsocks, which builds before it would run as plain WireGuard.
      * Format 9 protects a local proxy as a default, which builds before it refuse to load. Format 8 protects the UDP opt-in from older readers. Format 7 protects local proxy settings from being read as a provider route. Format 6 keeps restore deadlines.
-     * Format 5 for signer-gated app choices, including legacy grants awaiting approval. Format 4 with a
-     * Via somewhere, format 3 with a website route or a Block, so a setup without
+     * Format 5 for signer-gated app choices, including legacy grants awaiting approval, and (this fork) with a Via
+     * somewhere; format 3 with a website route or a Block, so a setup without
      * them still opens in a build from before them. An older build would drop them: send a Via route straight to its
      * server, drop the websites, and take a blocked app for one on a route that is gone.
      */
-    // The lowest version that reads it right: an app older than NetBird routes would take one for a provider route.
+    // The lowest version that reads it right: an app older than NetBird routes would take one for a provider route, and
+    // a NetBird build older than Via reads format 4 as its own and drops the Via.
     val stamped get() = copy(version = when {
         routes.any { it.nbExit != null } -> 13
         perWifi || onWifi.isNotEmpty() -> 12
@@ -749,8 +752,7 @@ data class Setup(
         routes.any { it.socks5?.allowUdp == true } || servers.any { it.socks5?.allowUdp == true } -> 8
         routes.any { it.socks5 != null } || servers.any { it.socks5 != null } -> 7
         waiting.isNotEmpty() -> 6 // earlier readers cannot enforce restoration deadlines
-        (profiles + live).any { p -> p.apps.values.any { it != BLOCK } } -> 5
-        routes.any { it.via != null } -> 4
+        (profiles + live).any { p -> p.apps.values.any { it != BLOCK } } || routes.any { it.via != null } -> 5
         (profiles + live).all { it.sites.isEmpty() && BLOCK !in it.apps.values } -> minOf(version, 2)
         else -> 3
     })
