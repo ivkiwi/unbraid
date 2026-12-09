@@ -290,6 +290,8 @@ object Compiler {
         val homeWg = s.home.wg
         val tsExit = activeRoutes.firstNotNullOfOrNull { it.tsExit }
         val ts = s.home.tailscale || tsExit != null
+        // The node the endpoint exits through: of the routes that passed the checks (a blocked one names none).
+        val exitNode = Compiler.tsExit(s, blocked)
         val tsControl = s.home.tsControlUrl?.takeIf { ts }?.let {
             requireNotNull(TsLogin.control(it)) { TsLogin.CONTROL_ERROR }
         }
@@ -440,7 +442,7 @@ object Compiler {
         // Tailscale: every private range (the tailnet, Home subnets, and any subnet route it advertises: accept_routes).
         val carries = dnsRules.map { r -> when {
             r.via == "wg" -> homeWg?.let { w -> (w.allowedIps.mapNotNull(::canonical) + homeCidrs(w)).distinct() }
-            r.via == DnsRules.VIA_EXIT || tsExit != null -> null
+            r.via == DnsRules.VIA_EXIT || exitNode != null -> null
             else -> PRIVATE
         }?.takeUnless { "0.0.0.0/0" in it } }
         // The longest ending first: a name under two of them is answered by the more specific rule, whatever the list order.
@@ -643,8 +645,7 @@ object Compiler {
                     put("accept_routes", true)
                     s.home.tsAuthKey?.let { put("auth_key", it) }
                     tsControl?.let { put("control_url", it.url) }
-                    // From the routes that passed the checks, as the one-node check above: a blocked one names no node.
-                    Compiler.tsExit(s, blocked)?.let { put("exit_node", it) }
+                    exitNode?.let { put("exit_node", it) }
                     // Also without an exit route: a speed test's node switch uses it too.
                     put("exit_node_allow_lan_access", s.prefs.lan)
                 })
@@ -748,6 +749,11 @@ object Compiler {
                     // through a rule's tunnel (a Headscale suffix under a rule for the name above it).
                     if (ruled && homeTs && tsDomains.isNotEmpty())
                         add(obj("domain_suffix" to arr(*tsDomains.toTypedArray()), "action" to "reject", "no_drop" to true))
+                    // A NetBird peer's name reaching here came by a stand-in address handed out before NetBird answered it (its
+                    // real address went by the network rules above): refused, so the app looks it up again, never resolved
+                    // elsewhere, nor by a rule of yours whose ending covers it (it comes before them, as the tailnet's). By exact
+                    // name only: NetBird's lookup rule answers nothing under them.
+                    if (nbNames.isNotEmpty()) add(obj("domain" to arr(*nbNames.toTypedArray()), "action" to "reject", "no_drop" to true))
                     // A name you gave a rule is resolved again at that rule's own server and sent only into its own tunnel:
                     // never the route of its app or of a website, the home network by address or the LAN straight out. A
                     // rule that can't run refuses its names here, never leaving them to another resolver. An answer its
@@ -770,10 +776,6 @@ object Compiler {
                     if (retired.isNotEmpty()) add(if (ruleNames.isEmpty()) obj(*match(retired), "action" to "reject", "no_drop" to true)
                         else obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*match(retired)), obj(*match(ruleNames), "invert" to true))),
                             "action" to "reject", "no_drop" to true))
-                    // A NetBird peer's name reaching here came by a stand-in address handed out before NetBird answered it (its
-                    // real address went by the network rules above): refused, so the app looks it up again, never resolved
-                    // elsewhere. By exact name only: NetBird's lookup rule answers nothing under them.
-                    if (nbNames.isNotEmpty()) add(obj("domain" to arr(*nbNames.toTypedArray()), "action" to "reject", "no_drop" to true))
                     if (ruled) network.forEach { add(it) }
                     if (sites.isNotEmpty()) {
                         // Matched on the name the lookup gave (a fake-IP connection reaches these rules as that name), never on

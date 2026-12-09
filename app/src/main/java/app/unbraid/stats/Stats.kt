@@ -610,6 +610,7 @@ internal object Collector {
         // a home address or a name a rule of yours answers ([ruled]). The tag itself always says which tunnel. NetBird's
         // networks share its endpoint with a NetBird exit the same way, by address only.
         if (tag == "home-wg" || (byAddress || ruled) && tag == Compiler.TS_TAG || byAddress && tag == Compiler.NB_TAG) return Stats.HOME
+        val mesh = tag == Compiler.TS_TAG || tag == Compiler.NB_TAG
         val candidates = tags.filterValues { it == tag }.keys
         if (candidates.isEmpty()) return if (mesh) Stats.HOME else tag.removePrefix("r-")
         return if (own in candidates) own else if (mesh) Stats.HOME else candidates.first()

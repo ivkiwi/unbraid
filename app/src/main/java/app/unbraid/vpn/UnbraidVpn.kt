@@ -965,7 +965,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         syncWifiTrustLocked()
         tags = Compiler.shared(setup, LinkPicker.ported(setup, links, portStep), blocked) + setup.activeRoutes.filter { it.tsExit != null && it.id !in blocked }.associate { it.id to Compiler.TS_TAG } +
             setup.activeRoutes.filter { it.nbExit != null && it.id !in blocked }.associate { it.id to Compiler.NB_TAG }
-        tsExit = Compiler.tsExit(setup, blocked)
+        tsExit = Compiler.tsExit(input.setup, blocked) // as compiled: the signer-checked setup, not the saved one
         val was = running
         running = setup
         val eligibleImports = setup.activeRoutes.filter { it.imported && Health.eligible(it) && it.id in links }.map { it.id }.toSet()

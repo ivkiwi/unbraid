@@ -744,7 +744,8 @@ data class Setup(
     // The lowest version that reads it right: an app older than NetBird routes would take one for a provider route, and
     // a NetBird build older than Via reads format 4 as its own and drops the Via.
     val stamped get() = copy(version = when {
-        routes.any { it.nbExit != null } -> 13
+        // NetBird signed in too: a local save with it is then never 5, which [Store] reads as the fork's from before signer pins.
+        routes.any { it.nbExit != null } || home.nbManagementUrl != null -> 13
         perWifi || onWifi.isNotEmpty() -> 12
         prefs.dnsRules.isNotEmpty() || home.tsDns?.routes.orEmpty().isNotEmpty() -> 11
         opts.values.any { it[DISGUISE_OPT] == "shadowsocks" } -> 10

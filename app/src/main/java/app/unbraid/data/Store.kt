@@ -247,7 +247,10 @@ class Store(private val dir: File, private val dropKey: () -> Unit = ::dropKeyst
         val local = marked(SETUP) { explicit.decodeFromString(Setup.serializer(), it).also { s -> newer = s.version > VERSION; check(!newer) { "newer format" } } }
         val setup = local?.migrated()
         val claimed = File(dir, LOCAL_APP_UPGRADE)
-        if (local != null && local.version in 0..4 && setup != null && !claimed.exists()) {
+        // The fork's builds on 3.2.2 saved a setup with NetBird as 5, before app choices carried signer pins. This build
+        // saves any setup with NetBird as 13 ([Setup.stamped]), so a 5 with NetBird in it can only be one of those.
+        val forkBefore = local != null && local.version == 5 && (local.home.nbManagementUrl != null || local.routes.any { it.nbExit != null })
+        if (local != null && (local.version in 0..4 || forkBefore) && setup != null && !claimed.exists()) {
             val choices = LocalAppChoices(setup, File(dir, SETUP).lastModified())
             if (choices.packages.isNotEmpty()) localChoices = choices
         }

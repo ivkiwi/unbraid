@@ -141,6 +141,20 @@ class StoreTest {
         assertEquals(BLOCK, saved.checkedApps { installedSigner }.apps["local.absent"])
     }
 
+    /** The fork on 3.2.2 saved a setup with NetBird as 5: its app choices get the same one-time signer binding as 0 to 4. */
+    @Test fun theForksFormat5WithNetbirdKeepsItsRoutesAcrossTheUpgrade() {
+        val nb = Route("nbx", nbExit = "exit-home", nbName = "box")
+        val store = legacy(tmp.newFolder(), Setup(version = 5, routes = listOf(nb), apps = mapOf("local.mail" to "nbx")))
+        store.bindLocalAppChoices({ 110_000 }) { InstallState.Present(70_000, installedSigner) }
+        assertEquals("nbx", store.setup.value.checkedApps { installedSigner }.apps["local.mail"])
+        // Upstream's own 5 (no NetBird in it) never gets that binding: its unpinned choices stay unpinned.
+        val upstream = legacy(tmp.newFolder(), Setup(version = 5, apps = mapOf("local.mail" to DIRECT)))
+        upstream.bindLocalAppChoices({ error("no legacy binding for upstream's 5") }) { error("no signer read") }
+        assertTrue(upstream.setup.value.appSigners.isEmpty())
+        // A setup signed in to NetBird is saved as 13, never as the fork's old 5.
+        assertEquals(13, Setup(home = Home(nbManagementUrl = "https://nb.example.org", nbPrivateKey = "k")).stamped.version)
+    }
+
     @Test fun anUpgradeCannotAdoptRestoredRowsOrKnownConflicts() {
         val pkg = "local.mail"
         val other = "local.other"
