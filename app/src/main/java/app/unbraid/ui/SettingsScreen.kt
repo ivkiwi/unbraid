@@ -266,6 +266,8 @@ private fun LazyListScope.advanced(open: Boolean, toggle: () -> Unit, summary: S
 private val octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
 private val cidr = Regex("$octet(\\.$octet){3}/([12]?\\d|3[0-2])")
 private val separators = Regex("[,\\s]+")
+/** A NetBird management server address: https only, as NetBird signs the phone in there. */
+private val httpsUrl = Regex("https://[A-Za-z0-9.-]+(:\\d{1,5})?(/.*)?")
 private fun split(s: String) = s.split(separators).filter { it.isNotEmpty() }
 /** Licence files are hard-wrapped near 80 columns: a single line break inside a paragraph, but not before a list item. */
 private val rewrap = Regex("""[ \t]*(?<!\n)\n(?!\n|[ \t]*([*•-]|\d+[.)]|\([a-z0-9]+\))\s)[ \t]*""")

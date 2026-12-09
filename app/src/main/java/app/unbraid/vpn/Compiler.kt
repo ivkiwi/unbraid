@@ -765,6 +765,11 @@ object Compiler {
                     // through a rule's tunnel (a Headscale suffix under a rule for the name above it).
                     if (ruled && homeTs && tsDomains.isNotEmpty())
                         add(obj("domain_suffix" to arr(*tsDomains.toTypedArray()), "action" to "reject", "no_drop" to true))
+                    // A NetBird peer's name reaching here came by a stand-in address handed out before NetBird answered it (its
+                    // real address went by the network rules above): refused, so the app looks it up again, never resolved
+                    // elsewhere, nor by a rule of yours whose ending covers it (it comes before them, as the tailnet's). By exact
+                    // name only: NetBird's lookup rule answers nothing under them.
+                    if (nbNames.isNotEmpty()) add(obj("domain" to arr(*nbNames.toTypedArray()), "action" to "reject", "no_drop" to true))
                     // A name you gave a rule is resolved again at that rule's own server and sent only into its own tunnel:
                     // never the route of its app or of a website, the home network by address or the LAN straight out. A
                     // rule that can't run refuses its names here, never leaving them to another resolver. An answer its
@@ -787,10 +792,6 @@ object Compiler {
                     if (retired.isNotEmpty()) add(if (ruleNames.isEmpty()) obj(*match(retired), "action" to "reject", "no_drop" to true)
                         else obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*match(retired)), obj(*match(ruleNames), "invert" to true))),
                             "action" to "reject", "no_drop" to true))
-                    // A NetBird peer's name reaching here came by a stand-in address handed out before NetBird answered it (its
-                    // real address went by the network rules above): refused, so the app looks it up again, never resolved
-                    // elsewhere. By exact name only: NetBird's lookup rule answers nothing under them.
-                    if (nbNames.isNotEmpty()) add(obj("domain" to arr(*nbNames.toTypedArray()), "action" to "reject", "no_drop" to true))
                     if (ruled) network.forEach { add(it) }
                     if (sites.isNotEmpty()) {
                         // Matched on the name the lookup gave (a fake-IP connection reaches these rules as that name), never on

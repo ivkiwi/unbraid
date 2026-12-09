@@ -436,10 +436,10 @@ class FakePoolTest {
         val last = Compiler.Input(nb, mapOf("nbx" to app.unbraid.data.NbLink(app.unbraid.data.Server("box", "exit-home", "", "", 0))), "app.unbraid", false,
             "/tmp/ts", "/tmp/cache.db", "old.ts.net", 1 to "old", 3, setOf("nl"), nbNetworks = listOf("100.101.0.0/16"), nbNames = listOf("box.netbird.cloud"))
         for (move in listOf(false, true)) {
-            val same = FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, move, nb.home.nbAccount) { emptySet() }
+            val same = FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, move, nbAccount = nb.home.nbAccount) { emptySet() }
             assertTrue(same.setup.netbird); assertEquals(last.links, same.links); assertEquals(last.nbNetworks, same.nbNetworks)
             for (now in listOf(null, nb.home.copy(nbPrivateKey = "new-key").nbAccount)) {
-                val r = FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, move, now) { emptySet() }
+                val r = FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, move, nbAccount = now) { emptySet() }
                 assertFalse(r.setup.netbird); assertNull(r.setup.home.nbPrivateKey); assertNull(r.setup.home.nbAccount)
                 assertTrue("nbx" in r.blocked); assertFalse("nbx" in r.links)
                 assertEquals(emptyList<String>(), r.nbNetworks); assertEquals(emptyList<String>(), r.nbNames)
