@@ -349,6 +349,9 @@ class CompilerTest {
         val runs = Json.parseToJsonElement(Compiler.compile(Compiler.Input(blockedFirst, links(blockedFirst) - "nbA", "app.unbraid", false, "/tmp/ts", "/tmp/cache.db", blocked = setOf("nbA"),
             nbNetworks = listOf("100.101.0.0/16"), nbNames = listOf("box.netbird.selfhosted.")))).jsonObject
         assertEquals("exit-home", runs["endpoints"]!!.jsonArray.map { it.jsonObject }.single { it.str("type") == "netbird" }.str("exit_node"))
+        // Only the running one is published as riding NetBird; an app the signer check drops takes its route out too.
+        assertEquals(setOf("nbx"), Compiler.netbirdRoutes(Compiler.Input(blockedFirst, links(blockedFirst) - "nbA", "app.unbraid", false, "/tmp/ts", "/tmp/cache.db", blocked = setOf("nbA"))))
+        assertEquals(setOf("nbx"), Compiler.netbirdRoutes(Compiler.Input(blockedFirst.copy(apps = blockedFirst.apps - "com.a"), links(blockedFirst), "app.unbraid", false, "/tmp/ts", "/tmp/cache.db")))
         // Private networks only, before the tailnet's rule; a public routed network never captures internet traffic.
         val rules = c.rules()
         val nbRule = rules.indexOfFirst { it["outbound"]?.jsonPrimitive?.content == Compiler.NB_TAG && "ip_cidr" in it }

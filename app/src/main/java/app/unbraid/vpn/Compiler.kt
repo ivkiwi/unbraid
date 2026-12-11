@@ -265,6 +265,10 @@ object Compiler {
         return TailscaleRouting(exits.firstOrNull()?.tsExit, exits.mapTo(linkedSetOf()) { it.id })
     }
 
+    /** NetBird exit routes in the compiled setup: active and not blocked, as [compile] sends them to the endpoint. */
+    fun netbirdRoutes(i: Input): Set<String> =
+        tunnels(i).let { (s, _, blocked) -> s.activeRoutes.filter { it.nbExit != null && it.id !in blocked }.mapTo(HashSet()) { it.id } }
+
     /** Reuses the compiler's reductions for publication after this input starts. */
     fun tailscaleRouting(i: Input): TailscaleRouting? {
         val (setup, _, blocked) = tunnels(i)

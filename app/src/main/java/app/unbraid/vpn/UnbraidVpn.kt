@@ -986,9 +986,9 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         tunnelDns = runCatching { Compiler.probeDns(json) }.getOrDefault(emptyMap())
         syncWifiTrustLocked()
         val tsRouting = Compiler.tailscaleRouting(input)
+        val nbRoutes = Compiler.netbirdRoutes(input)
         tags = Compiler.shared(setup, LinkPicker.ported(setup, links, portStep), blocked) +
-            tsRouting?.routes.orEmpty().associateWith { Compiler.TS_TAG } +
-            setup.activeRoutes.filter { it.nbExit != null && it.id !in blocked }.associate { it.id to Compiler.NB_TAG }
+            tsRouting?.routes.orEmpty().associateWith { Compiler.TS_TAG } + nbRoutes.associateWith { Compiler.NB_TAG }
         val was = running
         running = setup
         val eligibleImports = setup.activeRoutes.filter { it.imported && Health.eligible(it) && it.id in links }.map { it.id }.toSet()
@@ -996,7 +996,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // engine numbers its connections afresh; stats read the new servers when they first see them.
         state.update { old ->
             val next = if (fresh) old.restarted(starts) else old.copy(notAnswering = old.notAnswering intersect eligibleImports)
-            next.copy(servers = links.filter { (id, link) -> link !is app.unbraid.data.TsLink || id in tsRouting?.routes.orEmpty() }
+            next.copy(servers = links.filter { (id, link) -> (link !is app.unbraid.data.TsLink || id in tsRouting?.routes.orEmpty()) && (link !is app.unbraid.data.NbLink || id in nbRoutes) }
                 .mapValues { it.value.server }, tsRouting = next.tsRouting?.takeIf { it == tsRouting } ?: tsRouting)
         }
         // After tags and running, which stats label new connections by; also when only the setup changed (a city that
@@ -1119,11 +1119,13 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         links = links - offline
         val tsRouting = Compiler.tailscaleRouting(input)
         val tsIds = input.setup.routes.filter { it.tsExit != null }.map { it.id }.toSet()
-        tags = tags.filterValues { it != Compiler.TS_TAG } - offline +
-            tsRouting?.routes.orEmpty().associateWith { Compiler.TS_TAG }
-        val tsServers = input.links.filterKeys { it in tsRouting?.routes.orEmpty() }.mapValues { it.value.server }
+        val nbRoutes = Compiler.netbirdRoutes(input)
+        val nbIds = input.setup.routes.filter { it.nbExit != null }.map { it.id }.toSet()
+        tags = tags.filterValues { it != Compiler.TS_TAG && it != Compiler.NB_TAG } - offline +
+            tsRouting?.routes.orEmpty().associateWith { Compiler.TS_TAG } + nbRoutes.associateWith { Compiler.NB_TAG }
+        val meshServers = input.links.filterKeys { it in tsRouting?.routes.orEmpty() || it in nbRoutes }.mapValues { it.value.server }
         probe = input.probe
-        state.update { it.restarted(starts).copy(servers = it.servers - offline - tsIds + tsServers, tsRouting = tsRouting) }
+        state.update { it.restarted(starts).copy(servers = it.servers - offline - tsIds - nbIds + meshServers, tsRouting = tsRouting) }
         lastGood = json
         if (tsRouting != null) watchTailscale()
     }

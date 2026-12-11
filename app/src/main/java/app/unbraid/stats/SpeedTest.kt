@@ -445,9 +445,11 @@ object SpeedTest {
                     val r = setup.route(e)!!
                     val over = app.unbraid.data.Limits.over(setup.copy(testing = up), setup.copy(testing = up + e), { app.unbraid.data.Limits.others(it, acc[it]) }, limit)
                     val ts = UnbraidVpn.state.value.tsRouting?.exit ?: setup.routes.firstOrNull { it.id in up && it.tsExit != null }?.tsExit
-                    val nb = setup.copy(testing = up).nbExit
+                    // As for Tailscale: the node the engine runs NetBird routes on (as installed), else of one already up for this test.
+                    val nb = UnbraidVpn.tags.firstNotNullOfOrNull { (id, t) -> UnbraidVpn.state.value.servers[id]?.host?.takeIf { t == Compiler.NB_TAG } }
+                        ?: setup.routes.firstOrNull { it.id in up && it.nbExit != null }?.nbExit
                     when {
-                        r.tsExit != null && setup.viaProblem(r) != null -> leg(e) { it.copy(error = "The route can't be used for the test.") }
+                        r.meshExit && setup.viaProblem(r) != null -> leg(e) { it.copy(error = "The route can't be used for the test.") }
                         r.tsExit != null && ts != null && ts != r.tsExit -> leg(e) { it.copy(error = "Tailscale has one exit node at a time, and another route uses it.") }
                         r.nbExit != null && nb != null && nb != r.nbExit -> leg(e) { it.copy(error = "NetBird uses one exit node at a time, and another route uses it.") }
                         over != null -> leg(e) { it.copy(error = "${app.unbraid.data.Providers.get(over.provider)?.name ?: over.provider} allows ${app.unbraid.data.Limits.units(over.limit, over.unit)}, all in use.") }
