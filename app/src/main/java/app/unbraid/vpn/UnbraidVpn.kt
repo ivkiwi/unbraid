@@ -152,7 +152,7 @@ data class VpnState(
     enum class Phase { Off, Connecting, On, Paused }
 
     /** After every engine start, numbered [engine]: nothing checked through the old engine holds for this one. */
-    fun restarted(engine: Int) = copy(engine = engine, passed = null, notAnswering = emptySet())
+    fun restarted(engine: Int) = copy(engine = engine, passed = null, notAnswering = emptySet(), nb = null)
 
     /** Before the checks start over: with the [sameTunnels] on the same network the last results stand until then (a sleep). */
     fun rechecked(sameTunnels: Boolean, keepDropping: Boolean = false) = if (sameTunnels) this
@@ -1223,7 +1223,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
             store.refreshWaiting(System.currentTimeMillis(), ::installation)
             val restored = FakePool.restoreInput(lastInput ?: error("nothing ran"), block, spent, newProbe(),
                 if (move) null else store.setup.value.home.tsSuffixAllowed, if (move) null else store.tsSuffix, isLockdownEnabled, tsLoginPending, move, ::verifiedSetup, socksEndpoints(),
-                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount) { blockedKin(it) }
+                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value)) { blockedKin(it) }
             // Local-name rules as saved now: one new or changed since never answers the old way, its names are refused.
             val disguised = FakePool.blockedPlain(restored, store.setup.value)
             val consent = FakePool.blockedProton(disguised, links, appliedAccounts, store.accounts.value)
@@ -1285,6 +1285,10 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
 
     /** The engine runs a NetBird account signed out of or replaced since ([FakePool.restoreInput] leaves it out). Caller holds [lock]. */
     private fun staleNb() = lastInput?.setup?.let { it.netbird && it.home.nbAccount != store.setup.value.home.nbAccount } == true
+    /** The running rules use other NetBird networks or names than its account reports now. Caller holds [lock]. */
+    private fun movedNb() = lastInput?.let { i ->
+        nbMap(store.setup.value).let { (nets, names) -> Compiler.nbHome(i.setup, nets, names) } != Compiler.nbHome(i.setup, i.nbNetworks, i.nbNames)
+    } == true
 
     private var pool: Job? = null
     /** Said once per block: lookups of new names fail until the next move. */
@@ -1473,9 +1477,10 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // requires a disguise. Recover with the offending routes blocked, exactly as after a failed restart.
         // Likewise a running engine that would answer a saved rule's names the old way: recovered with them refused, once.
         // And one still running a NetBird account signed out of or replaced since: it comes back without that account
-        // ([FakePool.restoreInput]), else the VPN stops.
+        // ([FakePool.restoreInput]), else the VPN stops. And one whose NetBird networks changed meanwhile gets them now: the
+        // refused edit would keep them out until it is undone.
         val outcome = FakePool.afterFailure(restarted || LinkPicker.plainRoutes(store.setup.value, lastInput?.setup, lastInput?.links.orEmpty()).isNotEmpty() ||
-            lastInput?.let { FakePool.unruled(it, store.setup.value) || FakePool.blockedProton(it, links, appliedAccounts, store.accounts.value) !== it } == true || staleNb(),
+            lastInput?.let { FakePool.unruled(it, store.setup.value) || FakePool.blockedProton(it, links, appliedAccounts, store.accounts.value) !== it } == true || staleNb() || movedNb(),
             { ranRestores == store.restoreGeneration }) { restoreLastGood(srv) }
         restarting = false
         if (outcome == FakePool.Outcome.Superseded || ranRestores != store.restoreGeneration) lose(RESTORE_REFUSED)
@@ -1817,13 +1822,19 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
     /** The NetBird account [nbNetworks] belong to: another one starts from what it reported itself, or from nothing. */
     private var nbAccount: String? = "none yet"
 
-    private fun input(setup: Setup, links: Map<String, Link>, blocked: Set<String>, p: Pair<Int, String>? = probe): Compiler.Input {
+    /** The networks and names [setup]'s NetBird account reported last. Caller holds [lock]. */
+    private fun nbMap(setup: Setup): Pair<List<String>, List<String>> {
         val account = setup.home.nbAccount
         if (account != nbAccount) {
             nbAccount = account
             // What this account last reported, so its networks are routed from the first packet; another's never.
-            NbStatus.parse(store.nbMap(setup.home.nbAccount)).let { nbNetworks = it.networks; nbNames = it.names }
+            NbStatus.parse(store.nbMap(account)).let { nbNetworks = it.networks; nbNames = it.names }
         }
+        return nbNetworks to nbNames
+    }
+
+    private fun input(setup: Setup, links: Map<String, Link>, blocked: Set<String>, p: Pair<Int, String>? = probe): Compiler.Input {
+        nbMap(setup)
         return verifiedSetup(setup).let { checked ->
             Compiler.Input(checked, LinkPicker.ported(checked, links, portStep), packageName, blockSetting(isLockdownEnabled, tun != null, checked.usesProxy) { store.blockOn }, File(filesDir, "tailscale").path, File(filesDir, "cache.db").path, store.tsSuffix, p, fakeBlock(), blocked, tsLoginPending, blockedKin(checked), socksBridges = socksEndpoints(), tsName = store.tsName, taildrop = store.taildropSnapshot(), inbound = store.inboundSnapshot(),
                 nbNetworks = nbNetworks, nbNames = nbNames)
@@ -1890,7 +1901,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         for (route in routes) {
             val profile = route.socks5!!
             val uid = companionUid(profile)
-            val reason = Compiler.socksPolicyProblem(checked, route, packageName, isLockdownEnabled, kin, store.tsSuffix)
+            val reason = Compiler.socksPolicyProblem(checked, route, packageName, isLockdownEnabled, kin, store.tsSuffix, nbMap(checked).let { (nets, names) -> Compiler.nbHome(checked, nets, names) })
                 ?: if (uid == null) "The proxy app could not be verified on this phone" else null
             if (reason != null || uid == null) {
                 blocked[route.id] = Fail(reason ?: "Proxy app unavailable")

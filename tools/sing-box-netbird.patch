@@ -33,10 +33,10 @@ index d42e5d9..d99c29c 100644
  	case TypeCloudflared:
 diff --git a/experimental/libbox/netbird.go b/experimental/libbox/netbird.go
 new file mode 100644
-index 0000000..d2c050f
+index 0000000..dd14b3f
 --- /dev/null
 +++ b/experimental/libbox/netbird.go
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,14 @@
 +package libbox
 +
 +import "github.com/sagernet/sing-box/protocol/netbird"
@@ -44,6 +44,12 @@ index 0000000..d2c050f
 +// NetbirdStatus describes the running NetBird endpoint as JSON (state, this device, peers, exit nodes).
 +func NetbirdStatus() string {
 +	return netbird.StatusJSON()
++}
++
++// NetbirdNetworkChanged tells the running NetBird endpoint that the phone moved to another network on the same
++// interface, which the engine itself isn't told of.
++func NetbirdNetworkChanged() {
++	netbird.NetworkChanged()
 +}
 diff --git a/include/registry.go b/include/registry.go
 index 9bb9220..6dcd4c6 100644
@@ -688,13 +694,14 @@ index 0000000..08eeeb2
 +}
 diff --git a/protocol/netbird/status.go b/protocol/netbird/status.go
 new file mode 100644
-index 0000000..a80b9bd
+index 0000000..ff54c43
 --- /dev/null
 +++ b/protocol/netbird/status.go
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,206 @@
 +package netbird
 +
 +import (
++	"context"
 +	"encoding/json"
 +	"net/netip"
 +	"strings"
@@ -722,6 +729,16 @@ index 0000000..a80b9bd
 +		current.endpoint = nil
 +	}
 +	current.Unlock()
++}
++
++// NetworkChanged passes a network change on to the running endpoint, if any.
++func NetworkChanged() {
++	current.Lock()
++	e := current.endpoint
++	current.Unlock()
++	if e != nil {
++		e.InterfaceUpdated(context.Background())
++	}
 +}
 +
 +type Status struct {

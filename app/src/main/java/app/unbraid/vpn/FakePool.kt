@@ -78,12 +78,12 @@ object FakePool {
      * Both read this phone's Taildrop switch and whether the tailnet may reach it as saved now ([taildrop], [inbound]):
      * what ran never turns either back on.
      * Either way never as a NetBird account signed out of or replaced since ([nbAccount], the saved one): NetBird is
-     * left out and its routes wait, as they would on a reload.
+     * left out and its routes wait, as they would on a reload. [nbMap]: the networks and names that account reports now.
      */
     fun restoreInput(last: Compiler.Input, block: Int?, spent: Int?, probe: Pair<Int, String>, tsSuffixAllowed: String?, tsSuffix: String?,
                      lockdown: Boolean, tsLoginPending: Boolean, move: Boolean, verify: (Setup) -> Setup = { it }, socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
                      taildrop: app.unbraid.data.TaildropSnapshot = app.unbraid.data.TaildropSnapshot(false, 0), inbound: Compiler.Inbound? = null,
-                     nbAccount: String? = last.setup.home.nbAccount, kin: (Setup) -> Set<String>): Compiler.Input {
+                     nbAccount: String? = last.setup.home.nbAccount, nbMap: Pair<List<String>, List<String>> = last.nbNetworks to last.nbNames, kin: (Setup) -> Set<String>): Compiler.Input {
         val checked = verify(last.setup)
         val sameNb = nbAccount == last.setup.home.nbAccount
         val nbGone = if (sameNb) emptySet() else last.setup.routes.filter { it.nbExit != null }.mapTo(HashSet()) { it.id }
@@ -94,7 +94,7 @@ object FakePool {
         return Compiler.Input(setup, last.links - nbGone, last.selfPackage, blockNetwork, last.tsDir, last.cacheFile, if (move) last.tsSuffix else tsSuffix, probe,
             block ?: restoreBlock(last.fakeBlock, spent), last.blocked + nbGone, last.tsLoginPending && tsLoginPending, last.blockedKin + runCatching { kin(setup) }.getOrDefault(emptySet()), socksBridges = retainedBridges(last.socksBridges, socksBridges),
             tsName = last.tsName, taildrop = taildrop, inbound = inbound, // the name the restored engine ran with: the tailnet never sees it flip
-            nbNetworks = if (sameNb) last.nbNetworks else emptyList(), nbNames = if (sameNb) last.nbNames else emptyList())
+            nbNetworks = if (sameNb) nbMap.first else emptyList(), nbNames = if (sameNb) nbMap.second else emptyList())
     }
 
     /**
