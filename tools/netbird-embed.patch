@@ -133,10 +133,10 @@ index 5905c1c..c9249c1 100644
  	}
 diff --git a/client/embed/exitnode.go b/client/embed/exitnode.go
 new file mode 100644
-index 0000000..233d0b7
+index 0000000..45fb365
 --- /dev/null
 +++ b/client/embed/exitnode.go
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,144 @@
 +package embed
 +
 +import (
@@ -147,6 +147,10 @@ index 0000000..233d0b7
 +	"github.com/netbirdio/netbird/client/internal/routemanager"
 +	"github.com/netbirdio/netbird/route"
 +)
++
++// NoExitNode as Options.PinnedExitNode uses no exit node at all, whatever management auto-applies: no network can have
++// this ID.
++const NoExitNode = "\x00"
 +
 +// ExitNode is an exit-node network (a default route) that management offers this peer.
 +type ExitNode struct {
@@ -207,28 +211,32 @@ index 0000000..233d0b7
 +	return nodes, nil
 +}
 +
-+// RoutedPrefixes lists the networks behind routing peers that this peer currently reaches (selected network routes
-+// with an IP range; exit nodes and domain routes are left out), sorted and without repeats.
-+func (c *Client) RoutedPrefixes() ([]netip.Prefix, error) {
++// RoutedNetworks maps the networks behind routing peers that this peer uses (selected network routes with an IP
++// range; exit nodes and domain routes are left out) to the public keys of the routing peers that serve them.
++func (c *Client) RoutedNetworks() (map[netip.Prefix][]string, error) {
 +	rm, err := c.routes()
 +	if err != nil {
 +		return nil, err
 +	}
-+	selector := rm.GetRouteSelector()
-+	seen := map[netip.Prefix]struct{}{}
-+	// By network and ID: one network ID may name several networks.
-+	for haID, routes := range rm.GetClientRoutes() {
-+		if len(routes) == 0 || isExit(routes) || !selector.IsSelected(haID.NetID()) || routes[0].IsDynamic() || !routes[0].Network.IsValid() {
++	networks := map[netip.Prefix][]string{}
++	// By network and ID: one network ID may name several networks, and two IDs the same one.
++	for _, routes := range rm.GetSelectedClientRoutes() {
++		if len(routes) == 0 || isExit(routes) || routes[0].IsDynamic() || !routes[0].Network.IsValid() {
 +			continue
 +		}
-+		seen[routes[0].Network.Masked()] = struct{}{}
++		p := routes[0].Network.Masked()
++		for _, r := range routes {
++			networks[p] = append(networks[p], r.Peer)
++		}
 +	}
-+	prefixes := make([]netip.Prefix, 0, len(seen))
-+	for p := range seen {
-+		prefixes = append(prefixes, p)
-+	}
-+	sort.Slice(prefixes, func(i, j int) bool { return prefixes[i].String() < prefixes[j].String() })
-+	return prefixes, nil
++	return networks, nil
++}
++
++// Routable reports whether the routing peer with public key [key] can be given traffic: connected, or idle until its
++// first packet. While it connects, WireGuard has no entry for its networks and hands their traffic to the exit node.
++func (c *Client) Routable(key string) bool {
++	st, err := c.recorder.GetPeer(key)
++	return err == nil && st.ConnStatus != peer.StatusConnecting
 +}
 +
 +// NetworkChanged tells the client that the host switched networks: its management, signal and relay connections
@@ -485,20 +493,21 @@ index 4de0209..46e74bb 100644
  
  // SetCapture sets or clears packet capture on the WireGuard device.
 diff --git a/client/internal/routemanager/manager.go b/client/internal/routemanager/manager.go
-index 7d699fb..cddf1b3 100644
+index 7d699fb..efa9b85 100644
 --- a/client/internal/routemanager/manager.go
 +++ b/client/internal/routemanager/manager.go
-@@ -81,6 +81,9 @@ type ManagerConfig struct {
+@@ -81,6 +81,10 @@ type ManagerConfig struct {
  	PeerStore           *peerstore.Store
  	DisableClientRoutes bool
  	DisableServerRoutes bool
 +	// PinnedExitNode, when set, is the only exit node this peer may use: no other one is ever selected, whatever
-+	// management auto-applies, and none while management doesn't offer it.
++	// management auto-applies, and none while management doesn't offer it. Other peers' networks are then used only
++	// where private: a public one, or a domain's, would take internet traffic from the pinned node.
 +	PinnedExitNode route.NetID
  }
  
  // DefaultManager is the default instance of a route manager
-@@ -110,6 +113,7 @@ type DefaultManager struct {
+@@ -110,6 +114,7 @@ type DefaultManager struct {
  	useNewDNSRoute      bool
  	disableClientRoutes bool
  	disableServerRoutes bool
@@ -506,7 +515,7 @@ index 7d699fb..cddf1b3 100644
  	activeRoutes        map[route.HAUniqueID]client.RouteHandler
  	fakeIPManager       *fakeip.Manager
  	dnsForwarderPort    atomic.Uint32
-@@ -140,6 +144,7 @@ func NewManager(config ManagerConfig) *DefaultManager {
+@@ -140,6 +145,7 @@ func NewManager(config ManagerConfig) *DefaultManager {
  		peerStore:           config.PeerStore,
  		disableClientRoutes: config.DisableClientRoutes,
  		disableServerRoutes: config.DisableServerRoutes,
@@ -514,7 +523,7 @@ index 7d699fb..cddf1b3 100644
  		activeRoutes:        make(map[route.HAUniqueID]client.RouteHandler),
  	}
  	dm.dnsForwarderPort.Store(uint32(nbdns.ForwarderClientPort))
-@@ -436,7 +441,7 @@ func (m *DefaultManager) UpdateRoutes(
+@@ -436,7 +442,7 @@ func (m *DefaultManager) UpdateRoutes(
  		// Update route selector based on management server's isSelected status
  		m.updateRouteSelectorFromManagement(clientRoutes)
  
@@ -523,7 +532,7 @@ index 7d699fb..cddf1b3 100644
  
  		if err := m.updateSystemRoutes(filteredClientRoutes); err != nil {
  			merr = multierror.Append(merr, fmt.Errorf("update system routes: %w", err))
-@@ -502,7 +507,7 @@ func (m *DefaultManager) GetSelectedClientRoutes() route.HAMap {
+@@ -502,7 +508,7 @@ func (m *DefaultManager) GetSelectedClientRoutes() route.HAMap {
  	m.mux.Lock()
  	defer m.mux.Unlock()
  
@@ -532,7 +541,7 @@ index 7d699fb..cddf1b3 100644
  }
  
  // GetActiveClientRoutes returns the subset of selected client routes
-@@ -510,7 +515,7 @@ func (m *DefaultManager) GetSelectedClientRoutes() route.HAMap {
+@@ -510,7 +516,7 @@ func (m *DefaultManager) GetSelectedClientRoutes() route.HAMap {
  // the one actively carrying the route (not just an HA sibling).
  func (m *DefaultManager) GetActiveClientRoutes() route.HAMap {
  	m.mux.Lock()
@@ -541,7 +550,7 @@ index 7d699fb..cddf1b3 100644
  	recorder := m.statusRecorder
  	m.mux.Unlock()
  
-@@ -555,7 +560,7 @@ func (m *DefaultManager) TriggerSelection(networks route.HAMap) {
+@@ -555,7 +561,7 @@ func (m *DefaultManager) TriggerSelection(networks route.HAMap) {
  	m.mux.Lock()
  	defer m.mux.Unlock()
  
@@ -550,7 +559,7 @@ index 7d699fb..cddf1b3 100644
  
  	m.notifier.OnNewRoutes(networks)
  
-@@ -730,6 +735,11 @@ func (m *DefaultManager) updateRouteSelectorFromManagement(clientRoutes route.HA
+@@ -730,6 +736,11 @@ func (m *DefaultManager) updateRouteSelectorFromManagement(clientRoutes route.HA
  		return
  	}
  
@@ -562,7 +571,7 @@ index 7d699fb..cddf1b3 100644
  	info := m.collectExitNodeInfo(clientRoutes)
  	if len(info.allIDs) == 0 {
  		return
-@@ -758,6 +768,51 @@ func (m *DefaultManager) mirrorV6ExitPairSelections(clientRoutes route.HAMap) {
+@@ -758,6 +769,69 @@ func (m *DefaultManager) mirrorV6ExitPairSelections(clientRoutes route.HAMap) {
  	}
  }
  
@@ -581,6 +590,9 @@ index 7d699fb..cddf1b3 100644
 +	}
 +	for id, routes := range out {
 +		if !isExitNodeRoutes(routes) {
++			if len(routes) > 0 && (routes[0].IsDynamic() || !privateNetwork(routes[0].Network)) {
++				delete(out, id)
++			}
 +			continue
 +		}
 +		if n := id.NetID(); n == m.pinnedExit || base && n == pinnedV6 && route.IsV6DefaultRoute(routes[0].Network) {
@@ -589,6 +601,21 @@ index 7d699fb..cddf1b3 100644
 +		delete(out, id)
 +	}
 +	return out
++}
++
++var privateRanges = []netip.Prefix{
++	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
++	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fc00::/7"),
++}
++
++// privateNetwork: the whole of [p] lies in a private range.
++func privateNetwork(p netip.Prefix) bool {
++	for _, r := range privateRanges {
++		if p.Bits() >= r.Bits() && r.Contains(p.Addr()) {
++			return true
++		}
++	}
++	return false
 +}
 +
 +// enforcePinnedExit selects the pinned exit node, with its IPv6 half when it has one, whenever management offers it.
@@ -614,7 +641,7 @@ index 7d699fb..cddf1b3 100644
  type exitNodeInfo struct {
  	allIDs               []route.NetID
  	selectedByManagement []route.NetID
-@@ -864,7 +919,7 @@ func (m *DefaultManager) overlayNetworks() []string {
+@@ -864,7 +938,7 @@ func (m *DefaultManager) overlayNetworks() []string {
  
  // clientRouteRange returns the static client route networks of the selected exit nodes together with the fake IP blocks.
  func (m *DefaultManager) clientRouteRange() []string {
@@ -625,15 +652,16 @@ index 7d699fb..cddf1b3 100644
  		for _, r := range routes {
 diff --git a/client/internal/routemanager/pinned_exit_test.go b/client/internal/routemanager/pinned_exit_test.go
 new file mode 100644
-index 0000000..3f17dcd
+index 0000000..bbef07b
 --- /dev/null
 +++ b/client/internal/routemanager/pinned_exit_test.go
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,134 @@
 +package routemanager
 +
 +import (
 +	"net/netip"
 +	"sort"
++	"strings"
 +	"testing"
 +
 +	"github.com/netbirdio/netbird/client/internal/routeselector"
@@ -736,6 +764,24 @@ index 0000000..3f17dcd
 +	}
 +	if !same(got, []string{"A-v6|10.2.0.0/24"}) {
 +		t.Fatalf("A-v6 without A: installed %v", got)
++	}
++	// Another peer's public network, or a domain's, never takes traffic from the pinned node, nor while that isn't offered.
++	public := &route.Route{ID: "dns", NetID: "dns", Network: netip.MustParsePrefix("9.9.9.9/32"), Peer: "B"}
++	domain := &route.Route{ID: "web", NetID: "web", NetworkType: route.DomainNetwork, Peer: "B"}
++	for want, rs := range map[string]route.HAMap{
++		"A|0.0.0.0/0 B|10.1.0.0/24": routes(exit("A", "0.0.0.0/0", false), subnet, public, domain),
++		"B|10.1.0.0/24":             routes(subnet, public, domain),
++	} {
++		p := &DefaultManager{routeSelector: routeselector.NewRouteSelector(), pinnedExit: "A"}
++		p.updateRouteSelectorFromManagement(rs)
++		var got []string
++		for id := range p.selected(rs) {
++			got = append(got, string(id))
++		}
++		sort.Strings(got)
++		if strings.Join(got, " ") != want {
++			t.Fatalf("public networks of others: installed %v, want %s", got, want)
++		}
 +	}
 +	// Not pinned: management's auto-apply as before.
 +	free := &DefaultManager{routeSelector: routeselector.NewRouteSelector()}

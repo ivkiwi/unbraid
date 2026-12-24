@@ -1275,6 +1275,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
 
     /** The engine runs a NetBird account signed out of or replaced since ([FakePool.restoreInput] leaves it out). Caller holds [lock]. */
     private fun staleNb() = lastInput?.setup?.let { it.netbird && it.home.nbAccount != store.setup.value.home.nbAccount } == true
+
     /** The running rules use other NetBird networks or names than its account reports now. Caller holds [lock]. */
     private fun movedNb() = lastInput?.let { i ->
         nbMap(store.setup.value).let { (nets, names) -> Compiler.nbHome(i.setup, nets, names) } != Compiler.nbHome(i.setup, i.nbNetworks, i.nbNames)
