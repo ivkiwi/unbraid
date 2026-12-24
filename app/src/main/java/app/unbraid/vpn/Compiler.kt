@@ -570,7 +570,7 @@ object Compiler {
                         if (filterLan) add(filterDns(filter, "dns-filter-lan", "direct", filterLanBoot))
                     }
                     // A rule that can't run answers nothing, so the filter it names isn't found and nothing is asked past it.
-                    if (filter != null && filterBoot == "dns-none" && (filterRoutes || directSitesFiltered)) add(obj("type" to "hosts", "tag" to "dns-none", "predefined" to obj(filter.ip to arr())))
+                    if (filter != null && filterBoot == "dns-none" && (filterRoutes || directSitesFiltered)) add(JsonObject(obj("type" to "hosts", "tag" to "dns-none") + ("predefined" to obj(filter.ip to arr()))))
                     active.filter { ovpnDns(it.id) }.map { tag(it.id) }.distinct().forEach { t ->
                         // A server that pushes no DNS at all is answered by Quad9 through the same tunnel (an engine patch).
                         add(obj("type" to "openvpn", "tag" to "dns-ovpn-$t", "endpoint" to t, "accept_default_resolvers" to true, "fallback_server" to "9.9.9.9"))
