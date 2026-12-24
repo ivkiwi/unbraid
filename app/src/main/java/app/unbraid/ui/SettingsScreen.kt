@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
@@ -1389,20 +1388,14 @@ private fun ServerChoice(own: Boolean, onOwn: (Boolean) -> Unit, url: String, on
 private fun HomeSubnetsDialog(current: List<String>, ui: Ui, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(current.joinToString(", ")) }
     val bad = split(text).any { !cidr.matches(it) || !app.unbraid.vpn.Compiler.isPrivate(it) }
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = Ink.surface, titleContentColor = Ink.text, textContentColor = Ink.dim,
-        title = { Text("Home subnets", style = Type.title) },
-        text = {
-            OutlinedTextField(
-                text, { text = it }, isError = bad, textStyle = Type.body.copy(fontFamily = Mono, fontSize = 14.sp),
-                placeholder = { Text("192.168.178.0/24", style = Type.body.copy(fontFamily = Mono, fontSize = 14.sp)) },
-                supportingText = { Text(if (bad) "Private ranges only, in CIDR notation, e.g. 192.168.178.0/24" else "Separate several with commas.", style = Type.caption) },
-                colors = inkFieldColors(),
-            )
-        },
-        confirmButton = { Secondary("Save", { if (!bad) { val l = split(text); ui.setHome { it.copy(subnets = l.mapNotNull(app.unbraid.vpn.Compiler::canonical).distinct()) }; onDismiss() } }, color = if (bad) Ink.faint else Ink.accent) },
-        dismissButton = { Secondary("Cancel", onDismiss, color = Ink.dim) },
-    )
+    Prompt("Home subnets", "Save", { val l = split(text); ui.setHome { it.copy(subnets = l.mapNotNull(app.unbraid.vpn.Compiler::canonical).distinct()) }; onDismiss() }, onDismiss, enabled = !bad) {
+        OutlinedTextField(
+            text, { text = it }, isError = bad, textStyle = Type.body.copy(fontFamily = Mono, fontSize = 14.sp),
+            placeholder = { Text("192.168.178.0/24", style = Type.body.copy(fontFamily = Mono, fontSize = 14.sp)) },
+            supportingText = { Text(if (bad) "Private ranges only, in CIDR notation, e.g. 192.168.178.0/24" else "Separate several with commas.", style = Type.caption) },
+            colors = inkFieldColors(),
+        )
+    }
 }
 
 /** Separate tunnels the engine runs now to [provider]. */

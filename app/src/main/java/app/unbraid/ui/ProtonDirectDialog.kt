@@ -2,6 +2,9 @@ package app.unbraid.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -11,9 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import app.unbraid.Unbraid
 import app.unbraid.data.Http
 import app.unbraid.data.ProtonAuth
@@ -98,13 +100,13 @@ internal fun ProtonLoginDialog(dismiss: () -> Unit, authorized: suspend (ProtonA
     }
     AlertDialog(
         onDismissRequest = { if (!busy) dismiss() },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        modifier = aboveKeyboard,
+        properties = fieldDialog(secure = true),
         containerColor = Ink.surface,
-        titleContentColor = Ink.text,
         textContentColor = Ink.dim,
-        title = { Text(if (pending == null) "Sign in to Proton" else "Two-factor authentication", style = Type.title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (pending == null) "Sign in to Proton" else "Two-factor authentication", style = Type.title, color = Ink.text)
                 if (pending == null) {
                     Text("Get the server list directly from Proton. Your password is never saved.")
                     PillField(username, { username = it }, "Proton username or email")
@@ -116,7 +118,7 @@ internal fun ProtonLoginDialog(dismiss: () -> Unit, authorized: suspend (ProtonA
                 error?.let { Text(it, color = Ink.bad) }
             }
         },
-        confirmButton = { Primary(if (pending == null) "Sign in" else "Verify", { submit() }, enabled = ready, busy = busy) },
+        confirmButton = { Primary(if (pending == null) "Sign in" else "Verify", { submit() }, Modifier.width(150.dp), enabled = ready, busy = busy) },
         dismissButton = { Secondary("Cancel", { if (!busy) dismiss() }) },
     )
 }

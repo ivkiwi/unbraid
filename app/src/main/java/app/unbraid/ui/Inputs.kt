@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -282,16 +283,29 @@ fun SecureWindow() {
     }
 }
 
-/** A confirm dialog. With [secure] its own window is also kept out of screenshots (a dialog is a window of its own). */
+/**
+ * For a dialog with a text field: it stays above the keyboard, which in landscape covered its buttons. With [secure] its window is
+ * also kept out of screenshots (a dialog is a window of its own). Goes with [aboveKeyboard].
+ */
+internal fun fieldDialog(secure: Boolean = false) =
+    DialogProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit, decorFitsSystemWindows = false)
+
+internal val aboveKeyboard = Modifier.safeDrawingPadding()
+
+/** A confirm dialog, its title, texts and fields scrolling when there is little room. */
 @Composable
 fun Prompt(
     title: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit,
     enabled: Boolean = true, danger: Boolean = false, secure: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) = AlertDialog(
-    onDismissRequest = onDismiss, containerColor = Ink.surface, titleContentColor = Ink.text, textContentColor = Ink.dim,
-    properties = DialogProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
-    title = { Text(title, style = Type.title) },
-    text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = content) },
+    onDismissRequest = onDismiss, containerColor = Ink.surface, textContentColor = Ink.dim,
+    modifier = aboveKeyboard, properties = fieldDialog(secure),
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = Type.title, color = Ink.text)
+            content()
+        }
+    },
     confirmButton = { Secondary(confirm, onConfirm, color = if (!enabled) Ink.faint else if (danger) Ink.bad else Ink.accent, enabled = enabled) },
     dismissButton = { Secondary("Cancel", onDismiss, color = Ink.dim) },
 )

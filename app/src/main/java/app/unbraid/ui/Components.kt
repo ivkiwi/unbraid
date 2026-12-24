@@ -118,9 +118,9 @@ fun wholeWords(text: String, style: androidx.compose.ui.text.TextStyle, maxWidth
     }
 }
 
-/** Landscape, or large text on a small phone: a fixed title would leave the list too little room. */
+/** Landscape (on a tablet too: the keyboard takes most of its height), a small phone, or large text: a fixed title would leave the list too little room. */
 @Composable
-internal fun shortScreen() = LocalConfiguration.current.run { screenHeightDp < 480 * fontScale }
+internal fun shortScreen() = LocalConfiguration.current.run { screenHeightDp < maxOf(700f, 480 * fontScale) || screenWidthDp > screenHeightDp }
 
 @Composable
 fun Screen(

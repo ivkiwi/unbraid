@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -697,12 +699,14 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
             Gap(4.dp)
         },
         bottom = {
-            if (!mine && provider != null && (query.isEmpty() || pending != null)) Column(
+            // Not while typing: with the keyboard open there may be no room for it and the search field both.
+            val options = query.isEmpty() && !WindowInsets.isImeVisible
+            if (!mine && provider != null && (options || pending != null)) Column(
                 Modifier.fillMaxWidth().background(Ink.ground).navigationBarsPadding().padding(horizontal = Gutter, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 pending?.let { Text(it, style = Type.caption, color = Ink.accent, modifier = Modifier.padding(horizontal = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
-                if (query.isEmpty()) BarButton("Route options", when {
+                if (options) BarButton("Route options", when {
                     provider == "nord" -> groupLabel
                     blockingNow != null -> if (filterOverrides) "$APP's filter" else "$providerName blocking ${if (blockingNow) "on" else "off"}"
                     else -> "App settings"
