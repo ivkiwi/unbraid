@@ -313,6 +313,10 @@ class LinkPickerTest {
         val blocked = directDefault.copy(apps = directDefault.apps + ("b" to BLOCK))
         assertTrue(LinkPicker.leavesDirect(directDefault, blocked, emptySet()))
         assertFalse(LinkPicker.leavesDirect(blocked, blocked, emptySet()))
+        // So is the end of a NetBird sign-in that let the browser out, or another browser in its place.
+        val letOut = directDefault.copy(home = directDefault.home.copy(nbSignInHost = "login.netbird.io", nbSignInApp = "a"))
+        assertTrue(LinkPicker.leavesDirect(letOut, directDefault, emptySet()))
+        assertTrue(LinkPicker.leavesDirect(letOut, letOut.copy(home = letOut.home.copy(nbSignInApp = "b")), emptySet()))
     }
 
     /** A rule of your own added, moved to another tunnel or removed applies at once, like a website's: its names leave Direct. */

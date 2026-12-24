@@ -18,6 +18,7 @@ import app.unbraid.data.Socks5Link
 import app.unbraid.data.SsHop
 import app.unbraid.data.SsLink
 import app.unbraid.data.TsLink
+import app.unbraid.data.NbLink
 import app.unbraid.data.WgLink
 import app.unbraid.data.disguise
 
@@ -175,6 +176,8 @@ object LinkPicker {
                 r.ovpn != null -> OvpnLink(Server(r.ovpn.name, r.ovpn.name, "", "", 0), r.ovpn)
                 r.ss != null -> SsLink(Server(r.ss.name, r.ss.server, r.ss.server, "", 0), r.ss)
                 r.tsExit != null -> TsLink(Server(r.name, r.tsExit, "", "", 0))
+                // Signed out of NetBird: the route waits for it, as one of a provider signed out of.
+                r.nbExit != null -> if (setup.home.netbirdReady) NbLink(Server(r.name, r.nbExit, "", "", 0)) else throw AuthException("Sign in to NetBird in Settings for ${r.name}")
                 else -> {
                     val provider = providers(r.loc.provider)
                     val before = appliedAccounts[r.loc.provider]
@@ -334,10 +337,10 @@ object LinkPicker {
      * starts or stops applying (the local network, the tailnet or a rule of yours answering its name), can leave traffic
      * Direct that [new] sends to them. [oldSuffix] is the tailnet domain the installed config was compiled with,
      * [newSuffix] the one the new config gets. So does an app newly on Block: what refuses it is installed at once, not
-     * after the routes that wait.
+     * after the routes that wait. The browser let out for a NetBird sign-in, and the end of that, too.
      */
     @OptIn(app.unbraid.data.SavedSites::class)
-    fun leavesDirect(old: Setup?, new: Setup, routes: Set<String>, oldSuffix: String? = null, newSuffix: String? = null): Boolean = old != null && (DnsRules.all(old, oldSuffix) != DnsRules.all(new, newSuffix) ||
+    fun leavesDirect(old: Setup?, new: Setup, routes: Set<String>, oldSuffix: String? = null, newSuffix: String? = null): Boolean = old != null && (old.home.nbSignIn != new.home.nbSignIn || DnsRules.all(old, oldSuffix) != DnsRules.all(new, newSuffix) ||
         new.apps.any { (pkg, to) -> to == BLOCK && old.apps[pkg] != BLOCK } || new.sites.any { (site, to) -> to == BLOCK && old.sites[site] != BLOCK } || routes.any { id -> // newly blocked: not a moment longer on what it had
         (old.apps.keys + new.apps.keys).any { new.routeOf(it) == id && old.routeOf(it) == DIRECT } || (new.defaultRoute == id && old.defaultRoute == DIRECT) ||
             old.sites != new.sites || Sites.applied(old, reported = oldSuffix) != Sites.applied(new, reported = newSuffix)
