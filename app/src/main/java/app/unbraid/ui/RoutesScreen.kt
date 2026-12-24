@@ -663,8 +663,8 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                         // A sign-in Tailscale still waits for is what its row opens; otherwise its devices.
                         HomeRow(setup.home, tailscale = tailscale, title = title, lit = on, signIn = tailscale && tsShownSignIn(tsStored, tsSignIn, on && vpn.tsState == "NeedsLogin") == null, devices = tsDir?.takeIf { on }?.others, approval = on && vpn.tsState == "NeedsMachineAuth", paused = on && wifi.paused, wifiName = wifi.name) { openTailscale(it) }
                     }
-                    if (nbHome) HomeRow(setup.home, tailscale = false, title = vpn.nb?.networks?.joinToString(", ")?.ifEmpty { null } ?: "Your NetBird network",
-                        lit = on, signIn = false, devices = null, approval = false, via = "NetBird") {}
+                    if (nbHome) HomeRow(setup.home, tailscale = false, title = vpn.nb?.networks?.joinToString(", ")?.ifEmpty { null } ?: "Your network",
+                        lit = on, signIn = false, devices = null, approval = false, via = if (on && vpn.nb?.state == "failed") "NetBird · Couldn't connect" else "NetBird") {}
                 }
                 if (setup.activeRoutes.count { !it.imported && it.loc.provider == "nord" } > 6) item(key = "note") {
                     Text(

@@ -78,12 +78,13 @@ import kotlinx.coroutines.withContext
 
 const val PRIVACY = "https://unbraid.app/privacy"
 const val TERMS_URL = "https://unbraid.app/terms"
-private const val SOURCE = "https://github.com/quiet-crafts/unbraid"
+private const val SOURCE = "https://github.com/ivkiwi/unbraid"
 
 /** What the APK re-uses, by name, licence and holder; the full texts are tools/notices.sh's assets/notices.txt. */
 private val credits = listOfNotNull(
     "sing-box 1.14.7" to "GPL-3.0-or-later · nekohasekai (SagerNet). The VPN engine, with a small patch",
     "Tailscale" to "BSD-3-Clause · Tailscale Inc. and contributors",
+    "NetBird" to "BSD-3-Clause · NetBird GmbH & AUTHORS",
     "wireguard-go" to "MIT · WireGuard LLC",
     "gVisor" to "Apache-2.0 · The gVisor Authors",
     "Go and about 90 more modules" to "BSD, MIT, Apache-2.0, ISC and MPL-2.0, each listed in the full texts",
@@ -98,7 +99,7 @@ private val credits = listOfNotNull(
 )
 
 private const val TRADEMARKS = "NordVPN, Mullvad, Proton VPN, Surfshark, ExpressVPN, Private Internet Access, IVPN, Windscribe, AirVPN, " +
-    "Tailscale, WireGuard, sing-box and M-Lab are names or trademarks of their owners, used only to say what $APP works with. " +
+    "Tailscale, NetBird, WireGuard, sing-box and M-Lab are names or trademarks of their owners, used only to say what $APP works with. " +
     "$APP is independent: none of them made, endorse or support it. Your provider accounts stay under their own terms. " +
     "\"WireGuard\" and the \"WireGuard\" logo are registered trademarks of Jason A. Donenfeld."
 
