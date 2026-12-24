@@ -232,8 +232,8 @@ fun rememberProfileSwitch(ui: Ui): (String) -> Unit {
         val close = { asking = null; error = null }
         AlertDialog(
             onDismissRequest = close, containerColor = Ink.surface, textContentColor = Ink.dim,
-            modifier = aboveKeyboard, properties = fieldDialog(),
             text = {
+                AboveKeyboard()
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Save your current setup first?", style = Type.title, color = Ink.text)
                     Text("No profile holds the routes your apps use now. Without saving, $target replaces them.", style = Type.sub)

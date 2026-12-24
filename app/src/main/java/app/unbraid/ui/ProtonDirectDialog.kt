@@ -16,6 +16,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import app.unbraid.Unbraid
 import app.unbraid.data.Http
 import app.unbraid.data.ProtonAuth
@@ -100,11 +102,11 @@ internal fun ProtonLoginDialog(dismiss: () -> Unit, authorized: suspend (ProtonA
     }
     AlertDialog(
         onDismissRequest = { if (!busy) dismiss() },
-        modifier = aboveKeyboard,
-        properties = fieldDialog(secure = true),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         containerColor = Ink.surface,
         textContentColor = Ink.dim,
         text = {
+            AboveKeyboard()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (pending == null) "Sign in to Proton" else "Two-factor authentication", style = Type.title, color = Ink.text)
                 if (pending == null) {
