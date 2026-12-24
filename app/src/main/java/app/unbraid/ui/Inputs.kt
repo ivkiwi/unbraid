@@ -168,8 +168,8 @@ fun rememberTsLogin(controlUrl: String?, netbird: Boolean = false): (String) -> 
             // Once the engine lets it out: before that its first page would be refused.
             val now = app.unbraid.Unbraid.store.setup.value.hashCode()
             withTimeoutOrNull(10_000) { app.unbraid.vpn.UnbraidVpn.state.first { it.applied == now || it.refused == now } }
-            // Not for a sign-in cancelled meanwhile, nor when the engine refused the change (Routes says so).
-            if (app.unbraid.Unbraid.store.setup.value.home.nbSignInApp == browser && app.unbraid.vpn.UnbraidVpn.state.value.refused != now) context.openUrl(url, browser)
+            // Not for a sign-in cancelled meanwhile.
+            if (app.unbraid.Unbraid.store.setup.value.home.nbSignInApp == browser) context.openUrl(url, browser)
         }
     }
     val open = { url: String -> (if (netbird) context.cutOffBrowser() else null)?.let { cutOff = url to it } ?: go(url, null) }
