@@ -530,6 +530,9 @@ class CompilerTest {
         assertEquals("r-nl", own("tls://box.tail1234.ts.net", hs, "hs.example.org")["dns-r-nl"]!!.str("detour"))
         assertEquals("home-ts", own("tls://box.hs.example.org", hs, "hs.example.org")["dns-r-nl"]!!.str("detour"))
         assertEquals("home-ts", own("100.101.1.2", hs)["dns-r-nl"]!!.str("detour"))
+        // The allowed suffix itself is the tailnet's to answer too, ahead of a rule whose ending covers it.
+        val apex = hs.copy(prefs = Prefs(filter = Filter(Filters.OWN, "tls://hs.example.org", routes = true), dnsRules = listOf(DnsRule("example.org", "192.168.178.5", "ts"))))
+        assertEquals("dns-tailnet", compile(apex, tsSuffix = "hs.example.org").dnsServers()["dns-r-nl"]!!.str("domain_resolver"))
         // A suffix made of digits never turns a public address into a tailnet name.
         val digits = example.copy(home = example.home.copy(tsControlUrl = "https://hs.example.org", tsSuffixAllowed = "1.1"))
         assertEquals("r-nl", own("1.1.1.1", digits, "1.1")["dns-r-nl"]!!.str("detour"))
@@ -2802,6 +2805,82 @@ class CompilerTest {
         assertEquals(none, raw(Home(wg = fritz, pauseOnWifi = true, trustedWifi = listOf("Home Wi-Fi"))))
         assertEquals(none, raw(Home(wg = fritz, pauseOnWifi = true, trustedWifi = listOf("Home Wi-Fi", "Office"))))
         assertEquals(none, raw(Home(wg = fritz, pauseOnWifi = true, trustedWifi = emptyList())))
+    }
+
+    // ---- a DNS filter whose name a rule answers ----
+
+    /** [ruled], with a DNS filter reached by name on each route and for Direct traffic. */
+    private fun ruledFilter(vararg rules: DnsRule, home: Home? = null) = ruled(*rules).let { s ->
+        s.copy(home = home ?: s.home, prefs = s.prefs.copy(filter = Filter(Filters.OWN, "tls://dns.corp.example", routes = true, directApps = true)))
+    }
+    private val filterServers = listOf("dns-r-nl", "dns-r-us", "dns-r-it", "dns-filter")
+
+    /** The filter's own name is looked up by the rule that answers it and reached as that rule goes: never by a route's resolver or the phone's. */
+    @Test fun aFilterARuleNamesIsLookedUpByThatRule() {
+        for ((via, tunnel) in listOf("ts" to "home-ts", "wg" to "home-wg")) {
+            // The most specific rule, whatever the order.
+            val d = compile(ruledFilter(DnsRule("example", "192.168.1.9", if (via == "ts") "wg" else "ts"), DnsRule("corp.example", "192.168.1.1", via))).dnsServers()
+            for (t in filterServers) {
+                assertEquals("$via $t", tunnel, d[t]!!.str("detour"))
+                d[d[t]!!.str("domain_resolver")!!]!!.let { assertEquals("$via $t", "192.168.1.1", it.str("server")); assertEquals("$via $t", tunnel, it.str("detour")) }
+            }
+            assertTrue(d.keys.none { it.startsWith("boot-") || it == "dns-none" })
+        }
+        // A rule for other names, or one under the filter's own, changes nothing.
+        for (names in listOf("lan", "x.dns.corp.example")) {
+            val with = compile(ruledFilter(DnsRule(names, "192.168.1.1", "wg"))).dnsServers(); val without = compile(ruledFilter()).dnsServers()
+            assertEquals(names, without, with.filterKeys { it in without })
+        }
+    }
+
+    /** A rule that can't run refuses the filter's name as it refuses it to every app: no other resolver is asked for it. */
+    @Test fun aFilterWhoseRuleCantRunIsNotLookedUpElsewhere() {
+        val d = compile(ruledFilter(DnsRule("corp.example", "192.168.1.1", "ts"), home = Home())).dnsServers()
+        for (t in filterServers) assertEquals(t, "dns-none", d[t]!!.str("domain_resolver"))
+        assertEquals("hosts", d["dns-none"]!!.str("type"))
+        assertEquals("""{"dns.corp.example":[]}""", d["dns-none"]!!["predefined"].toString())
+        assertTrue(d.keys.none { it.startsWith("boot-") })
+        // Not asked at all when the filter isn't used.
+        val off = ruledFilter(DnsRule("corp.example", "192.168.1.1", "ts"), home = Home()).let { it.copy(prefs = it.prefs.copy(filter = Filter(Filters.OWN, "tls://dns.corp.example"))) }
+        assertFalse("dns-none" in compile(off).dnsServers())
+    }
+
+    /** The networks' own rules name it too: through the tailnet or NetBird, or, for a public server, looked up through the default route and then reached as before. */
+    @Test fun aFilterANetworksRuleNamesIsLookedUpByIt() {
+        fun ts(vararg servers: TsDnsServer) = example.home.copy(tsDns = TailnetDns("https://controlplane.tailscale.com", "example.com", "u", listOf(TsDnsRoute("corp.example", servers.toList()))))
+        compile(ruledFilter(home = ts(TsDnsServer("100.64.0.2", true, false)))).dnsServers().let { d ->
+            for (t in filterServers) { assertEquals(t, "home-ts", d[t]!!.str("detour")); assertEquals(t, "100.64.0.2", d[d[t]!!.str("domain_resolver")!!]!!.str("server")) }
+        }
+        compile(ruledFilter(home = ts(TsDnsServer("8.8.4.4", false, false)))).dnsServers().let { d ->
+            assertEquals(listOf("r-nl", "r-us", "r-it", null), filterServers.map { d[it]!!.str("detour") })
+            for (t in filterServers) d[d[t]!!.str("domain_resolver")!!]!!.let { assertEquals(t, "8.8.4.4", it.str("server")); assertEquals(t, "r-nl", it.str("detour")) }
+        }
+        val nb = example.home.copy(netbird = true, nbManagementUrl = "https://nb.example.org", nbSetupKey = "SETUP-KEY", nbPrivateKey = key)
+        for ((servers, resolver) in listOf(listOf(TsDnsServer("100.101.0.53:53", true, false)) to "100.101.0.53", emptyList<TsDnsServer>() to null)) {
+            // A record NetBird answers itself is that name alone.
+            val names = if (resolver == null) "dns.corp.example" else "corp.example"
+            val d = compile(ruledFilter(home = nb.copy(nbDns = listOf(TsDnsRoute(names, servers))))).dnsServers()
+            for (t in filterServers) { assertEquals(t, Compiler.NB_TAG, d[t]!!.str("detour")); d[d[t]!!.str("domain_resolver")!!]!!.let { assertEquals(t, resolver, it.str("server")); if (resolver == null) assertEquals("netbird", it.str("type")) } }
+        }
+    }
+
+    /** With the home tunnel paused on a trusted Wi-Fi, the filter is found and asked straight on the network there, as the rule's names are. */
+    @Test fun aFilterAHomeRuleNamesFollowsThePause() {
+        val home = ruled().home.copy(pauseOnWifi = true, trustedWifi = listOf("Home Wi-Fi"))
+        val d = compile(ruledFilter(DnsRule("corp.example", "192.168.1.1", "wg"), home = home)).dnsServers()
+        for (t in filterServers) {
+            assertEquals(t, "home-wg", d[t]!!.str("detour")); assertEquals(t, "dns-rule-0", d[t]!!.str("domain_resolver"))
+            assertNull(t, d["$t-lan"]!!["detour"]); assertEquals(t, "dns-rule-0-lan", d["$t-lan"]!!.str("domain_resolver"))
+        }
+        assertNull(d["dns-rule-0-lan"]!!["detour"])
+    }
+
+    /** A proxy server can't use a filter a rule puts in the home network, as with one that lives there. */
+    @Test fun aProxyCantUseAFilterARuleNamesAtHome() {
+        val s = ruledFilter(DnsRule("corp.example", "192.168.1.1", "wg")).let { it.copy(routes = it.routes + socks, defaultRoute = socks.id, apps = mapOf("com.proxy" to DIRECT)) }
+            .let { it.copy(prefs = it.prefs.copy(filter = it.prefs.filter.copy(directApps = false))) }
+        assertEquals("A proxy server can't use a DNS filter in your home network", Compiler.socksPolicyProblem(s, socks, "app.unbraid", false, emptySet()))
+        assertNull(Compiler.socksPolicyProblem(s.copy(prefs = s.prefs.copy(dnsRules = emptyList())), socks, "app.unbraid", false, emptySet()))
     }
 
     // ---- a DNS filter at home: pause on trusted Wi-Fi ----

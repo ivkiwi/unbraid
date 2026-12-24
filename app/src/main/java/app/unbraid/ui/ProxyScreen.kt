@@ -129,7 +129,7 @@ private fun Details(ui: Ui, draft: ImportDraft, back: () -> Unit, chooseApp: () 
     Box(Modifier.fillMaxSize()) {
         Screen(
             overline = if (draft.refill == null) "Add proxy server" else "Proxy server", title = app.label, sub = "Enter its details",
-            navigation = { IconTap(Icons.back, "Back", back) },
+            navigation = { IconTap(Icons.back, "Back", back) }, scrollHeader = shortScreen(),
         ) {
             item {
                 Column(Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
