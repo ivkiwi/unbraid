@@ -86,7 +86,16 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
     ) {
         // A sign-out that couldn't finish (e.g. a device slot left registered) lands here after the last provider goes.
         notice?.let { n -> item { Caption(n, Modifier.tap({ ui.dismissNotice() }), color = Ink.bad) } }
-        item { Gap(8.dp) }
+        // First run: your own network needs no provider, so it isn't left below a screenful of them.
+        if (onClose == null) {
+            item { SectionLabel("Your own network") }
+            val networks = listOf(
+                Other("NetBird", "Peers and exit nodes, cloud or self-hosted") { ui.useNetbirdOnly() },
+                Other("Tailscale", "Tailnet and exit nodes, or Headscale") { ui.useTailscaleOnly() },
+            )
+            itemsIndexed(networks) { i, o -> GroupRow(i, networks.size, o.title, o.sub, onClick = o.go, leading = { Icon(Icons.hub, null, Modifier.size(24.dp), tint = Ink.accent) }, trailing = { Chevron() }) }
+            item { SectionLabel("VPN providers") }
+        } else item { Gap(8.dp) }
         itemsIndexed(providers) { i, p ->
             val details = if (p is ProtonVpn) "Proton sign-in or WireGuard config" else p.fields.joinToString(" · ") { it.label }
             GroupRow(i, providers.size, p.name, details, onClick = { pick(p) }, trailing = { Chevron() })
@@ -96,8 +105,6 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
             Other("Import a config file", "WireGuard .conf or OpenVPN .ovpn") { importer.file() },
             Other("Shadowsocks link", "Paste an ss:// access key") { importer.shadowsocks() },
             Other("Proxy server", "SOCKS5, from a proxy app on this phone") { proxy?.invoke() }.takeIf { proxy != null && setup.allowsLocalProxy(importFor) },
-            Other("Tailscale only", "No VPN provider, just your tailnet") { ui.useTailscaleOnly() }.takeIf { onClose == null },
-            Other("NetBird only", "No VPN provider, just your NetBird network") { ui.useNetbirdOnly() }.takeIf { onClose == null },
             Other("Restore a backup", "A file saved with Back up settings") { ui.backup.startRestore() }.takeIf { onClose == null },
         )
         itemsIndexed(other) { i, o -> GroupRow(i, other.size, o.title, o.sub, onClick = o.go, trailing = { Chevron() }) }
