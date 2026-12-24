@@ -6,6 +6,10 @@ import app.unbraid.ui.filterChosen
 import app.unbraid.ui.filterSummary
 import app.unbraid.ui.defaultHolder
 import app.unbraid.ui.removeServerText
+import app.unbraid.ui.nbServerName
+import app.unbraid.ui.nbSignedIn
+import app.unbraid.ui.netbirdHubSub
+import app.unbraid.ui.netbirdSub
 import app.unbraid.ui.tailscaleHubSub
 import app.unbraid.ui.taildropRow
 import app.unbraid.data.CarriesDefault
@@ -37,6 +41,31 @@ class SettingsTextsTest {
         assertEquals("100.101.0.53 · needs Reach your NetBird network on, under NetBird", nbLine(false))
         // Signed in with home access off and no exit route: still NetBird's toggle, not the tailnet's.
         assertEquals("100.101.0.53 · needs Reach your NetBird network on, under NetBird", nbLine(false, exit = false))
+    }
+
+    @Test fun netbirdSaysItsStateAndItsSignIn() {
+        val runs = app.unbraid.vpn.NbStatus("running", management = true)
+        assertEquals("Sign-in needed", netbirdSub(false, true, null))
+        assertEquals("Sign-in needed", netbirdSub(true, true, app.unbraid.vpn.NbStatus("failed", "x", needsLogin = true)))
+        assertEquals("Connects with unbraid", netbirdSub(true, false, null))
+        assertEquals("Starting", netbirdSub(true, true, null))
+        assertEquals("Connected", netbirdSub(true, true, runs))
+        assertEquals("Connected · management server unreachable", netbirdSub(true, true, runs.copy(management = false)))
+        assertEquals("Can't reach its server yet, trying again", netbirdSub(true, true, app.unbraid.vpn.NbStatus("starting", "dial tcp: timeout")))
+        assertEquals("Couldn't connect: setup key is invalid", netbirdSub(true, true, app.unbraid.vpn.NbStatus("failed", "login: rpc error: code = PermissionDenied desc = setup key is invalid")))
+        assertEquals("NetBird stopped. Connect again.", netbirdSub(true, true, app.unbraid.vpn.NbStatus("failed", "NetBird stopped. Connect again.")))
+        assertEquals("Couldn't connect: no route", netbirdSub(true, true, app.unbraid.vpn.NbStatus("failed", "no route")))
+        assertEquals("Connected", netbirdHubSub(true, false, true, "Connected"))
+        assertEquals("Exit node only · Connected", netbirdHubSub(false, true, true, "Connected"))
+        assertEquals("Off", netbirdHubSub(false, false, true, "Connected"))
+        assertEquals("Not signed in", netbirdHubSub(false, false, false, "Sign-in needed"))
+        assertEquals("NetBird", nbServerName(null))
+        assertEquals("NetBird", nbServerName("https://api.netbird.io/"))
+        assertEquals("nb.example.org", nbServerName("https://nb.example.org:8443"))
+        val home = app.unbraid.data.Home(nbManagementUrl = "https://nb.example.org", nbPrivateKey = "k")
+        assertEquals("Signed in with your browser" to "nb.example.org", nbSignedIn(home.copy(nbBrowserSignIn = 1)))
+        assertEquals("Setup key saved" to "Signs in to nb.example.org when unbraid connects", nbSignedIn(home.copy(nbSetupKey = "K")))
+        assertEquals("Signed in with a setup key" to "nb.example.org · the key was erased after sign-in", nbSignedIn(home))
     }
 
     @Test fun firstChoiceSwitchesVpnRoutesOn() {

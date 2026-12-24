@@ -65,7 +65,7 @@ object Report {
             "Block connections without VPN: ${on(vpn.lockdown)}",
             "Always-on VPN: ${on(vpn.alwaysOn)}",
             "Tailscale: ${on(s.tailscale)}" + vpn.tsState?.takeIf { it in tailscale }?.let { " ($it)" }.orEmpty(),
-            "NetBird: ${on(s.netbird)}" + vpn.nb?.state?.takeIf { it in setOf("starting", "running", "failed") }?.let { " ($it)" }.orEmpty(),
+            "NetBird: ${on(s.netbird)}" + vpn.nb?.state?.takeIf { it in setOf("starting", "running", "failed") }?.let { " ($it${if (vpn.nb?.needsLogin == true) ", needs sign-in" else ""})" }.orEmpty(),
             "Home WireGuard: ${on(s.home.wg != null)}",
             "Profiles: ${s.profiles.size}",
             "Local name rules: ${s.prefs.dnsRules.size}", // a count only, never a name, a server or a tunnel

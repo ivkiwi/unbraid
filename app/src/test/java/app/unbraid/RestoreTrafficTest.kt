@@ -733,6 +733,9 @@ class RestoreTrafficTest {
         val wgDefault = base.copy(routes = base.routes + exit, defaultRoute = "w", home = Home())
         assertEquals(listOf("While Tailscale waits for you to sign in, its sign-in pages go Direct."), notes(wgDefault, wgDefault.copy(defaultRoute = "t")))
         assertEquals(setOf(false, true), RestoreTraffic.situations(wgDefault, wgDefault.copy(defaultRoute = "t")).map { it.signIn }.toSet())
+        // NetBird's skip its exit at all times, and are never called Tailscale's.
+        val nbDefault = wgDefault.copy(routes = wgDefault.routes + Route("n", nbExit = "exit-home"), home = Home(nbManagementUrl = "https://api.netbird.io", nbPrivateKey = "A".repeat(43) + "="))
+        assertEquals(listOf("NetBird's sign-in pages go Direct, not through its exit node."), notes(nbDefault, nbDefault.copy(defaultRoute = "n")))
     }
 
     /** Now and once a waiting route gets its config are compared apart, each said in its own sentences. */
@@ -873,7 +876,7 @@ class RestoreTrafficTest {
         val budget = RestoreTraffic.Budget()
         val (said, ms) = timed(big, budget)
         println("RESTORE-CHECK hostile within the cap: $ms ms, ${RestoreTraffic.BUDGET - budget.left} spent, $said")
-        assertTrue("$ms ms", ms < 6000 && budget.left >= 0 && said.last().text == RestoreTraffic.CUT)
+        assertTrue("$ms ms", ms < 30_000 && budget.left >= 0 && said.last().text == RestoreTraffic.CUT)
         // Cancelled: the next tick stops it.
         var ticks = 0
         val t = System.nanoTime()

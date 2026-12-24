@@ -79,6 +79,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -447,8 +448,29 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         /** Pings [ip], the address of [peerId], through Tailscale: five replies or ten seconds, one attempt at a time. */
         fun ping(peerId: String, ip: String) = pingRunner.ping(peerId, ip)
 
+        /** The same through NetBird, whose engine answers one echo at a time. */
+        private val nbPingRunner by lazy {
+            PingRunner(pinger, PingOpener { ip, onReply, onEnd ->
+                val echo = bg.launch {
+                    while (isActive) {
+                        val r = runCatching { Libbox.netbirdPing(ip, 2_000) }
+                        // No echo in time is no answer yet: the attempt's own deadline says so.
+                        val error = r.exceptionOrNull()?.message?.takeUnless { "timeout" in it || "deadline" in it }
+                        if (!isActive) return@launch
+                        if (error != null) { onEnd(error); return@launch }
+                        r.getOrNull()?.let { ms -> onReply(PingReply(ms, state.value.nb?.peers?.firstOrNull { it.ip == ip && it.connected }?.let { if (it.relayed) "relay" else "direct" }, null)) }
+                        delay(1_000)
+                    }
+                }
+                PingSession { echo.cancel() }
+            }, PingThread())
+        }
+
+        /** [ping] through NetBird. */
+        fun pingNetbird(peerId: String, ip: String) = nbPingRunner.ping(peerId, ip)
+
         /** Ends the running attempt: its replies stop with it and its session closes on the ping's own thread. */
-        fun stopPing() = pingRunner.stop()
+        fun stopPing() { pingRunner.stop(); nbPingRunner.stop() }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1082,7 +1104,9 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // A favourite, a rename or a second sign-in changes the setup but not what the engine runs: keep every tunnel up.
         // Block turned on is a change also when the config stays the same: Android put a new network in place of ours by
         // itself, and only a tunnel built after that gives every app its permission to receive again (see [openTun]).
-        val fresh = json != lastGood || counted != builtInstalls || input.lockdown != lastInput?.lockdown
+        // So is signing in to NetBird again: its client gave up on the old sign-in, and only a start tries the new one.
+        val fresh = json != lastGood || counted != builtInstalls || input.lockdown != lastInput?.lockdown ||
+            setup.netbird && setup.home.nbBrowserSignIn != lastInput?.setup?.home?.nbBrowserSignIn
         if (fresh) {
             shutInbound()
             // Every engine start gets a new loopback port and password: while an old engine lets go of its port, a local
@@ -1223,7 +1247,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
             store.refreshWaiting(System.currentTimeMillis(), ::installation)
             val restored = FakePool.restoreInput(lastInput ?: error("nothing ran"), block, spent, newProbe(),
                 if (move) null else store.setup.value.home.tsSuffixAllowed, if (move) null else store.tsSuffix, isLockdownEnabled, tsLoginPending, move, ::verifiedSetup, socksEndpoints(),
-                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value)) { blockedKin(it) }
+                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value), store.setup.value.home.nbSignInHost) { blockedKin(it) }
             // Local-name rules as saved now: one new or changed since never answers the old way, its names are refused.
             val disguised = FakePool.blockedPlain(restored, store.setup.value)
             val consent = FakePool.blockedProton(disguised, links, appliedAccounts, store.accounts.value)
@@ -1481,7 +1505,9 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // ([FakePool.restoreInput]), else the VPN stops. And one whose NetBird networks changed meanwhile gets them now: the
         // refused edit would keep them out until it is undone.
         val outcome = FakePool.afterFailure(restarted || LinkPicker.plainRoutes(store.setup.value, lastInput?.setup, lastInput?.links.orEmpty()).isNotEmpty() ||
-            lastInput?.let { FakePool.unruled(it, store.setup.value) || FakePool.blockedProton(it, links, appliedAccounts, store.accounts.value) !== it } == true || staleNb() || movedNb(),
+            lastInput?.let { FakePool.unruled(it, store.setup.value) || FakePool.blockedProton(it, links, appliedAccounts, store.accounts.value) !== it } == true || staleNb() || movedNb() ||
+            // Nor one that still lets apps out to a sign-in page closed since.
+            lastInput?.setup?.home?.nbSignInHost.let { it != null && it != store.setup.value.home.nbSignInHost },
             { ranRestores == store.restoreGeneration }) { restoreLastGood(srv) }
         restarting = false
         if (outcome == FakePool.Outcome.Superseded || ranRestores != store.restoreGeneration) lose(RESTORE_REFUSED)
@@ -2226,9 +2252,13 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
                     // Applied only to the engine it was asked of: a reload or a change of account since drops it.
                     if (ask.gen != generation || store.setup.value.home.nbAccount != ask.account) return@withLock
                     state.update { it.copy(nb = st.takeIf { s -> s.state != "off" }) }
+                    // Its server doesn't take this phone any more: its rules are asked of nobody until it does again.
+                    if (st.needsLogin && !store.setup.value.home.nbRefused) store.update { s -> if (s.home.nbAccount == ask.account) s.copy(home = s.home.copy(nbRefused = true)) else s }
                     if (!st.running) return@withLock
                     // Registered: the setup key that this engine signed in with isn't needed again, so it isn't kept.
-                    ask.key?.takeIf { it == store.setup.value.home.nbSetupKey }?.let { used -> store.update { s -> if (s.home.nbSetupKey == used && s.home.nbAccount == ask.account) s.copy(home = s.home.copy(nbSetupKey = null)) else s } }
+                    ask.key?.takeIf { it == store.setup.value.home.nbSetupKey }?.let { used -> store.update { s -> if (s.home.nbSetupKey == used && s.home.nbAccount == ask.account) s.copy(home = s.home.copy(nbSetupKey = null, nbNew = false)) else s } }
+                    // Its own DNS rules, saved before anything below may ask for a reload, so that one restart takes both.
+                    st.dnsRoutes.let { dns -> if (dns != store.setup.value.home.nbDns || store.setup.value.home.nbRefused) store.update { s -> if (s.home.nbAccount == ask.account) s.copy(home = s.home.copy(nbDns = dns, nbRefused = false)) else s } }
                     nbNetworks = st.networks
                     nbNames = st.names
                     // Kept for the next start (routed from its first packet) and the picker; written only when it changed.
@@ -2238,10 +2268,11 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
                     // nothing, and a reload that didn't apply is tried again later, not on every poll.
                     val used = Compiler.nbUsed(nbNetworks, nbNames)
                     val runs = lastInput?.let { Compiler.nbUsed(it.nbNetworks, it.nbNames) }
-                    // A change of names alone (peers come and go) restarts every tunnel too: at most every few minutes.
+                    // A change of names alone (peers come and go) restarts every tunnel too: at most every few minutes, but
+                    // once a minute for a new name, which the engine asks of other servers until then.
                     val now = System.currentTimeMillis()
-                    val soon = used.first != runs?.first || now >= namesAt
-                    if (store.setup.value.home.netbird && used != runs && soon && (used != asked || now >= retryAt)) { want = used; namesAt = now + 5 * 60_000 }
+                    val soon = runs == null || used.first != runs.first || now - namesAt >= (if (used.second.any { it !in runs.second }) 60_000L else 5 * 60_000L)
+                    if (store.setup.value.home.netbird && used != runs && soon && (used != asked || now >= retryAt)) { want = used; namesAt = now }
                 }
                 want?.let { w ->
                     asked = w
@@ -2874,7 +2905,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
             addresses = tunAddresses(o.inet4Address.toList()) + o.inet6Address.toList(),
             dns = buildList { if (o.autoRoute) o.dnsServerAddress.forEachString { add(it) } },
             // From the input being started, not saved settings: a DNS permission the engine refused stays refused here too.
-            search = if (o.autoRoute) Compiler.searchDomain(policy.input) else null,
+            search = if (o.autoRoute) Compiler.searchDomains(policy.input) else emptyList(),
             routes = if (o.autoRoute) o.inet4RouteAddress.toList().ifEmpty { listOf("0.0.0.0" to 0) } + o.inet6RouteAddress.toList() else emptyList(),
             excluded = if (o.autoRoute) o.inet4RouteExcludeAddress.toList() + o.inet6RouteExcludeAddress.toList() else emptyList(),
             only = buildList { if (o.autoRoute) o.includePackage.forEachString { add(it) } },
@@ -2886,7 +2917,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         fun builder(t: TunSpec) = Builder().setSession("$APP").setMetered(false).setMtu(t.mtu).also { b ->
             t.addresses.forEach { (ip, bits) -> b.addAddress(ip, bits) }
             t.dns.forEach { b.addDnsServer(it) }
-            t.search?.let { b.addSearchDomain(it) }
+            t.search.forEach { b.addSearchDomain(it) }
             t.routes.forEach { b.addRoute(it.ipPrefix()) }
             t.excluded.forEach { b.excludeRoute(it.ipPrefix()) }
             t.only.forEach { runCatching { b.addAllowedApplication(it) } }

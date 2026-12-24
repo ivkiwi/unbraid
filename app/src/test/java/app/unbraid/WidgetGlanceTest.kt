@@ -168,6 +168,22 @@ class WidgetGlanceTest {
         assertEquals(Glance.Ts.Idle, glance(VpnState(Phase.Paused, tsState = "Running"), ts).ts)
     }
 
+    /** The one tag is NetBird's without Tailscale, or while only NetBird is down. */
+    @Test fun netbirdTakesTheTagWhenItIsTheOneToShow() {
+        val nb = setup.copy(home = Home(netbird = true, nbManagementUrl = "https://nb.example.org", nbPrivateKey = "k"))
+        val both = nb.copy(home = nb.home.copy(tailscale = true))
+        fun tag(s: Setup, state: String?, ts: String? = null, phase: Phase = Phase.On) =
+            glance(VpnState(phase, tsState = ts, nb = state?.let { app.unbraid.vpn.NbStatus(it) }), s).let { it.nb to it.ts }
+        assertEquals(true to Glance.Ts.Up, tag(nb, "running"))
+        assertEquals(true to Glance.Ts.Down, tag(nb, "failed"))
+        assertEquals(true to Glance.Ts.Idle, tag(nb, "starting"))
+        assertEquals(true to Glance.Ts.Idle, tag(nb, null, phase = Phase.Off))
+        assertEquals(false to Glance.Ts.Up, tag(both, "running", "Running"))
+        assertEquals(true to Glance.Ts.Down, tag(both, "failed", "Running"))
+        assertEquals(false to Glance.Ts.Down, tag(both, "failed", "NeedsLogin"))
+        assertEquals(false to Glance.Ts.None, tag(setup, null))
+    }
+
     @Test fun directDefaultAndMissingRoutes() {
         val g = glance(VpnState(Phase.On, servers = servers), Setup(routes = listOf(r("us", "US", "United States")), defaultRoute = DIRECT, apps = mapOf("a" to "gone", "b" to DIRECT)))
         assertTrue(g.default!!.direct)

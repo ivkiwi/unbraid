@@ -8,6 +8,8 @@ import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,6 +90,7 @@ internal fun localNetworkReason(setup: Setup, lockdown: Boolean = false, setting
 private fun liveLocalNetworkReason(setup: Setup, lockdown: Boolean): String? = when {
     // Casting and printers stop altogether while Block connections without VPN is on; a relay is milder, so this wins.
     lockdown && setup.prefs.lan -> "Printers, casting and network drives need it while Block connections without VPN is on."
+    setup.tailscale && setup.netbird -> "Lets Tailscale and NetBird reach devices on this network directly, not through a slower relay."
     setup.tailscale -> "Lets Tailscale reach devices on this network directly, not through a slower relay."
     setup.netbird -> "Lets NetBird reach its server and devices on this network directly, not through a slower relay."
     setup.home.wg != null -> "Needed to reach a home tunnel on this network."
@@ -130,27 +133,28 @@ fun Context.openUrl(url: String) { runCatching { startActivity(Intent(Intent.ACT
 
 /**
  * Opens a Tailscale sign-in link from the control server ([TsLogin]): its own host opens straight away, another web
- * address only after the user has seen it, and anything that isn't a web address never.
+ * address only after the user has seen it, and anything that isn't a web address never. [netbird]: the same for NetBird's.
  */
 @Composable
-fun rememberTsLogin(controlUrl: String?): (String) -> Unit {
+fun rememberTsLogin(controlUrl: String?, netbird: Boolean = false): (String) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<TsLogin.Result?>(null) }
     var refused by remember { mutableStateOf(false) }
+    val open = { url: String -> if (netbird) app.unbraid.vpn.NbSignIn.opening(url); context.openUrl(url) }
     pending?.let { r ->
-        Prompt("Open this sign-in link?", "Open", { pending = null; r.url?.let(context::openUrl) }, { pending = null }) {
-            Text("Your control server sent a sign-in link to ${r.destination}. Open it only if you trust that address.")
+        Prompt("Open this sign-in link?", "Open", { pending = null; r.url?.let(open) }, { pending = null }) {
+            Text("Your ${if (netbird) "NetBird" else "control"} server sent a sign-in link to ${r.destination}. Open it only if you trust that address.")
         }
     }
     if (refused) Prompt("Sign-in link not opened", "OK", { refused = false }, { refused = false }) {
-        Text("Your control server sent a sign-in link that isn't a secure web address, so $APP won't open it.")
+        Text("Your ${if (netbird) "NetBird" else "control"} server sent a sign-in link that isn't a secure web address, so $APP won't open it.")
     }
     return { url ->
-        val r = TsLogin.check(url, controlUrl)
+        val r = if (netbird) TsLogin.check(url, controlUrl, TsLogin::netbirdHost) else TsLogin.check(url, controlUrl)
         when (r.verdict) {
-            TsLogin.Verdict.OPEN -> r.url?.let(context::openUrl)
+            TsLogin.Verdict.OPEN -> r.url?.let(open)
             TsLogin.Verdict.ASK -> pending = r
-            TsLogin.Verdict.REFUSE -> refused = true
+            TsLogin.Verdict.REFUSE -> { refused = true; if (netbird) app.unbraid.vpn.NbSignIn.cancel() }
         }
     }
 }
@@ -250,7 +254,7 @@ fun Prompt(
     onDismissRequest = onDismiss, containerColor = Ink.surface, titleContentColor = Ink.text, textContentColor = Ink.dim,
     properties = DialogProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
     title = { Text(title, style = Type.title) },
-    text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content) },
+    text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = content) },
     confirmButton = { Secondary(confirm, onConfirm, color = if (!enabled) Ink.faint else if (danger) Ink.bad else Ink.accent, enabled = enabled) },
     dismissButton = { Secondary("Cancel", onDismiss, color = Ink.dim) },
 )

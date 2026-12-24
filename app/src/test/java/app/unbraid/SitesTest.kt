@@ -197,6 +197,12 @@ class SitesTest {
         // Adding one now says it won't apply, unless it is blocked.
         assertEquals("Covers nas.lan and every address under it. Not applied now: your network answers this name while Local network bypasses the VPN is on", app.unbraid.ui.siteHint(s, "nas.lan", "it"))
         assertEquals("Covers nas.lan and every address under it", app.unbraid.ui.siteHint(s, "nas.lan", app.unbraid.data.BLOCK))
+        // A NetBird peer's own name: NetBird answers it ahead of the website's rule, unless that is Block.
+        val nb = s.copy(home = app.unbraid.data.Home(netbird = true, nbManagementUrl = "https://nb.example.org", nbPrivateKey = "k"), sites = mapOf("nas.netbird.cloud" to "it", "box.netbird.cloud" to app.unbraid.data.BLOCK))
+        val peers = listOf("nas.netbird.cloud", "box.netbird.cloud")
+        assertEquals("Not applied: NetBird answers this name itself while Reach your NetBird network is on, so only the names under it take the route", siteState(nb, "nas.netbird.cloud", peers = peers))
+        assertEquals("Blocked, no traffic", siteState(nb, "box.netbird.cloud", peers = peers))
+        assertEquals("Italy", siteState(nb.copy(home = nb.home.copy(netbird = false)), "nas.netbird.cloud", peers = peers))
     }
 
     /**
@@ -221,6 +227,10 @@ class SitesTest {
         assertTrue(Sites.applied(s).isEmpty())
         assertEquals(listOf("it"), s.activeRoutes.map { it.id })
         assertTrue(s.directOnly)
+        // NetBird turned on protects something only once this phone is signed in to it.
+        val nb = app.unbraid.data.Home(netbird = true, nbManagementUrl = "https://nb.example.org")
+        assertTrue(s.copy(home = nb).directOnly)
+        assertFalse(s.copy(home = nb.copy(nbPrivateKey = "k")).directOnly)
         assertFalse(app.unbraid.vpn.glance(app.unbraid.vpn.VpnState(app.unbraid.vpn.VpnState.Phase.On), s).protects)
         assertEquals(emptyMap<String, List<String>>(), app.unbraid.ui.sitesBy(s))
         assertEquals("Direct · no apps elsewhere · 1 website, 1 not applied", summary(s, Profile("P", DIRECT, sites = s.sites)))

@@ -1184,7 +1184,7 @@ class Store(private val dir: File, private val dropKey: () -> Unit = ::dropKeyst
         // Written once more: a removal above whose save failed must not bring that account back after a restart.
         _accounts.value = emptyMap(); saveAccounts()
         // NetBird's identity too: after signing out of everything nothing signs this phone in again.
-        update { it.copy(home = it.home.copy(tsAuthKey = null, tsDns = null, netbird = false, nbManagementUrl = null, nbSetupKey = null, nbPrivateKey = null)) }
+        update { it.copy(home = it.home.copy(tsAuthKey = null, tsDns = null).withoutNetbird().copy(nbManagementUrl = it.home.nbManagementUrl)) } // the server stays chosen, as Tailscale's
         File(dir, NB_MAP).delete()
         File(dir, "expiry").delete() // left by older versions
         tsSuffix = null

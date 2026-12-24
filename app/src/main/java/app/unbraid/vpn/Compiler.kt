@@ -4,6 +4,7 @@ import app.unbraid.APP
 import app.unbraid.data.BLOCK
 import app.unbraid.data.DIRECT
 import app.unbraid.data.builtIn
+import app.unbraid.data.DnsRule
 import app.unbraid.data.DnsRules
 import app.unbraid.data.permitsApp
 import app.unbraid.data.Filters
@@ -468,10 +469,11 @@ object Compiler {
         // stand-in or to the route's own resolver (that would hand the name to the provider).
         val dnsRules = DnsRules.all(s, i.tsSuffix, refused)
         val ruleNames = dnsRules.map { it.names }
-        val ruleTag = dnsRules.map { when (it.via) { "wg" -> "home-wg"; DnsRules.VIA_EXIT -> tag(s.defaultRoute); else -> TS_TAG } }
+        val ruleTag = dnsRules.map { when (it.via) { "wg" -> "home-wg"; DnsRules.VIA_NB -> NB_TAG; DnsRules.VIA_EXIT -> tag(s.defaultRoute); else -> TS_TAG } }
         val placed = dnsRules.map { DnsRules.placeable(it, s, refused) }
-        // A tailnet rule Tailscale answers itself is asked of the tailnet's own DNS; every other rule of its own server.
-        val ruleDns = dnsRules.mapIndexed { n, r -> if (r.via == DnsRules.VIA_TAILNET && r.server == DnsRules.TAILNET_DNS) "dns-tailnet" else "dns-rule-$n" }
+        // A rule Tailscale or NetBird answers itself is asked of that network's own DNS; every other rule of its own server.
+        val ruleDns = dnsRules.mapIndexed { n, r -> if (r.via == DnsRules.VIA_TAILNET && r.server == DnsRules.TAILNET_DNS) "dns-tailnet"
+            else if (r.via == DnsRules.VIA_NB && r.server.isEmpty()) "dns-netbird" else "dns-rule-$n" }
         // Pause on trusted Wi-Fi: a rule of yours that goes via the home tunnel and asks a server inside the home ranges is
         // asked straight on the network there, by a twin of that server ([lanDns]) with no tunnel. A server out on the
         // internet keeps none: only the tunnel reaches it. Decided by the switch alone, as the ranges' own rule is: naming
@@ -497,7 +499,7 @@ object Compiler {
         // A tailnet rule above a Headscale MagicDNS domain the user hasn't allowed leaves that domain's names to their
         // usual way, at the lookup and at the connection: each of its rules matches its names and NOT that domain's.
         val carved = DnsRules.carved(s, i.tsSuffix)
-        val cuts = dnsRules.map { r -> carved?.takeIf { DnsRules.tailnets(r, s) && Sites.under(it, r.names) } }
+        val cuts = dnsRules.map { r -> carved?.takeIf { DnsRules.tailnets(r, s, refused) && Sites.under(it, r.names) } }
         // [also]: further conditions the rule's names must meet too (a logical "and": in one rule the engine ORs names and addresses).
         fun cut(n: Int, r: JsonObject, vararg also: JsonObject?): JsonObject {
             val more = also.filterNotNull() + listOfNotNull(cuts[n]?.let { c -> obj("domain_suffix" to arr(c), "invert" to true) })
@@ -509,6 +511,7 @@ object Compiler {
         // Tailscale: every private range (the tailnet, Home subnets, and any subnet route it advertises: accept_routes).
         val carries = dnsRules.map { r -> when {
             r.via == "wg" -> homeWg?.let { w -> (w.allowedIps.mapNotNull(::canonical) + homeCidrs(w)).distinct() }
+            r.via == DnsRules.VIA_NB -> PRIVATE.takeIf { active.none { a -> a.nbExit != null } }
             r.via == DnsRules.VIA_EXIT || tsExit != null -> null
             else -> PRIVATE
         }?.takeUnless { "0.0.0.0/0" in it } }
@@ -530,7 +533,7 @@ object Compiler {
                     add(obj("type" to "fakeip", "tag" to "fake", "inet4_range" to FAKE_RANGES[i.fakeBlock]))
                     add(obj("type" to "local", "tag" to "local"))
                     // One per rule that can run, through the tunnel that rule chose.
-                    bySpecificity.filter { placed[it] && ruleDns[it] != "dns-tailnet" }.forEach { n ->
+                    bySpecificity.filter { placed[it] && ruleDns[it] != "dns-tailnet" && ruleDns[it] != "dns-netbird" }.forEach { n ->
                         val tcp = dnsRules[n].via == DnsRules.VIA_EXIT && tcpDns(s.defaultRoute) // as the route's own lookups go
                         add(obj("type" to if (tcp) "tcp" else "udp", "tag" to ruleDns[n], "server" to dnsRules[n].server, "detour" to ruleTag[n]))
                         // The same server asked straight on the network, for the trusted Wi-Fi: nothing changed but the tunnel.
@@ -563,7 +566,7 @@ object Compiler {
                         add(obj("type" to "openvpn", "tag" to "dns-ovpn-$t", "endpoint" to t, "accept_default_resolvers" to true, "fallback_server" to "9.9.9.9"))
                     }
                     if (homeTs) add(obj("type" to "tailscale", "tag" to "dns-tailnet", "endpoint" to TS_TAG, "accept_default_resolvers" to false))
-                    if (nbNames.isNotEmpty()) add(obj("type" to "netbird", "tag" to "dns-netbird", "endpoint" to NB_TAG))
+                    if (nbNames.isNotEmpty() || dnsRules.indices.any { placed[it] && ruleDns[it] == "dns-netbird" }) add(obj("type" to "netbird", "tag" to "dns-netbird", "endpoint" to NB_TAG))
                 }
                 putJsonArray("rules") {
                     // Block comes first: no name is looked up for a blocked app, nor a blocked website's for anyone, except a
@@ -572,7 +575,7 @@ object Compiler {
                     // A proxy companion's own lookups go to the phone's resolver, but never a rule's names: those are the
                     // rule's server's own to answer, so this comes before the `local` rule for the companion.
                     if (socksCompanions.isNotEmpty() && ruleNames.isNotEmpty())
-                        add(obj("package_name" to companionPackages, "domain_suffix" to arr(*ruleNames.toTypedArray()), "action" to "reject"))
+                        add(obj("package_name" to companionPackages, *named(dnsRules), "action" to "reject"))
                     if (socksCompanions.isNotEmpty()) add(obj("package_name" to companionPackages, "server" to "local"))
                     for ((id, names) in runs) if (id == BLOCK) add(banned(names))
                     // Exact names only: a self-hosted NetBird may use any domain, and its server answers nothing but its peers.
@@ -596,32 +599,32 @@ object Compiler {
                     // unidentified lookup may be a blocked app's, so while one is blocked a rule's names are refused whole
                     // (the tailnet's own lookups have no TUN inbound).
                     if (barred.isNotEmpty() && ruleNames.isNotEmpty()) add(obj("type" to "logical", "mode" to "and",
-                        "rules" to JsonArray(unnamed + obj("domain_suffix" to arr(*ruleNames.toTypedArray()))), "action" to "reject"))
+                        "rules" to JsonArray(unnamed + obj(*named(dnsRules))), "action" to "reject"))
                     for (n in bySpecificity) {
-                        val names = "domain_suffix" to arr(dnsRules[n].names)
+                        val names = named(dnsRules[n])
                         val addresses = "query_type" to arr("A", "AAAA")
                         // Never "no rule": without one the name would fall to a stand-in or to the route's resolver.
-                        if (!placed[n]) { add(cut(n, obj(names, "action" to "reject"))); continue }
+                        if (!placed[n]) { add(cut(n, obj(*names, "action" to "reject"))); continue }
                         // A hint a program would connect to as it is: answered empty, so the connection goes by the name.
-                        add(cut(n, obj(names, "query_type" to arr("HTTPS", "SVCB"), "action" to "predefined", "rcode" to "NOERROR")))
+                        add(cut(n, obj(*names, "query_type" to arr("HTTPS", "SVCB"), "action" to "predefined", "rcode" to "NOERROR")))
                         // A paused rule asks its twin on a trusted Wi-Fi and its own server elsewhere: one rule per branch,
                         // so a name is never asked twice and never left to the phone's DNS.
                         val paths = if (lan[n]) listOf(lanDns[n] to wifi(true), ruleDns[n] to wifi(false)) else listOf(ruleDns[n] to null)
                         for ((dns, only) in paths)
-                            add(cut(n, obj(names, addresses, "action" to "evaluate", "server" to dns, "disable_optimistic_cache" to true), only))
+                            add(cut(n, obj(*names, addresses, "action" to "evaluate", "server" to dns, "disable_optimistic_cache" to true), only))
                         // Answered with an address: a stand-in that carries the name on to the rule's tunnel. The address
                         // test is a rule of its own: beside the names it would be either-or (sing-box), so no such name got one too.
-                        add(obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOfNotNull(obj(names, addresses),
+                        add(obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOfNotNull(obj(*names, addresses),
                             cuts[n]?.let { obj("domain_suffix" to arr(it), "invert" to true) }, obj("match_response" to true, "ip_accept_any" to true))),
                             "server" to "fake", "rewrite_ttl" to 1))
                         // Answered with no such name or no address: `respond` hands the answer on as it is, a SERVFAIL
                         // included, never another resolver's answer.
-                        add(cut(n, obj(names, addresses, "match_response" to true, "action" to "respond")))
+                        add(cut(n, obj(*names, addresses, "match_response" to true, "action" to "respond")))
                         // No answer at all (a timeout, the tunnel down or its server unreachable): the lookup fails, it
                         // never becomes a stand-in.
-                        add(cut(n, obj(names, addresses, "action" to "reject")))
+                        add(cut(n, obj(*names, addresses, "action" to "reject")))
                         // Any other type (TXT, SRV, PTR…) is the rule's server's to answer, and only its.
-                        for ((dns, only) in paths) add(cut(n, obj(names, "server" to dns, "disable_cache" to true), only))
+                        for ((dns, only) in paths) add(cut(n, obj(*names, "server" to dns, "disable_cache" to true), only))
                     }
                     // With the local network blocked too for blocked apps, a local name Android names no app for may be a blocked
                     // app's: never asked of the local network's resolver.
@@ -730,7 +733,7 @@ object Compiler {
                     // Checked here so the engine's error for a bad key can't quote it.
                     require(validWgKey(s.home.nbPrivateKey!!)) { "Invalid NetBird key. Sign out of NetBird in Settings and sign in again." }
                     put("private_key", s.home.nbPrivateKey)
-                    put("hostname", "unbraid")
+                    put("hostname", s.home.nbHost ?: "unbraid")
                     // From the routes that passed the checks, as the one-node check above: a blocked one names no node.
                     active.firstNotNullOfOrNull { it.nbExit }?.let { put("exit_node", it) }
                 })
@@ -785,7 +788,7 @@ object Compiler {
                     if (socksCompanions.isNotEmpty()) {
                         // A companion's own connection to a rule's name is refused: only the rule's tunnel may reach it,
                         // never the phone's resolver this rule gives the companion just below.
-                        if (ruled) add(obj("package_name" to companionPackages, "domain_suffix" to arr(*ruleNames.toTypedArray()), "action" to "reject", "no_drop" to true))
+                        if (ruled) add(obj("package_name" to companionPackages, *named(dnsRules), "action" to "reject", "no_drop" to true))
                         add(obj("inbound" to arr("tun"), "package_name" to companionPackages, "action" to "resolve", "server" to "local"))
                         add(obj("inbound" to arr("tun"), "package_name" to companionPackages, "outbound" to "direct"))
                     }
@@ -797,21 +800,27 @@ object Compiler {
                     // The home and LAN address rules stand here only without rules of your own: with some, they wait until
                     // below them, so a name is resolved at its own rule's server before any address decides where it goes.
                     if (!ruled) network.forEach { add(it) }
+                    // A sign-in page's host as a rule names it. An address only when it truly is one (no lookup): "1hs.example.com" is a name.
+                    fun page(h: String) = when {
+                        ipv4(h) != null -> "ip_cidr" to arr("$h/32")
+                        h.startsWith("[") -> h.trim('[', ']').takeIf { '%' !in it }?.let { "ip_cidr" to arr("$it/128") } // a zone can't be routed on
+                        else -> "domain" to arr(h)
+                    }
                     // While Tailscale waits for a sign-in, its login pages skip the tailnet for apps on a Tailscale exit: the
                     // exit node can't carry them before the sign-in. Other apps keep their own exits, and once signed in
                     // these sites follow the exit too (the engine's own control traffic never needs the rule).
                     val tsLogin = if (!ts || !i.tsLoginPending) emptyList() else listOfNotNull(
                         ("domain_suffix" to arr("tailscale.com", "tailscale.io")).takeIf { tsExit != null && officialTs(s.home) },
-                        // An address only when it truly is one (no lookup): "1hs.example.com" is a name.
-                        tsControl?.host?.let { h ->
-                            when {
-                                ipv4(h) != null -> "ip_cidr" to arr("$h/32")
-                                h.startsWith("[") -> h.trim('[', ']').takeIf { '%' !in it }?.let { "ip_cidr" to arr("$it/128") } // a zone can't be routed on
-                                else -> "domain" to arr(h)
-                            }
-                        },
+                        tsControl?.host?.let(::page),
                     )
-                    val onTs = { id: String -> s.route(id)?.tsExit != null }
+                    // NetBird's the same for apps on its exit, its server at all times: it refuses a phone without a warning, the exit
+                    // is gone with it, and the engine talks to that server outside the exit anyway. The page, which may be on
+                    // another host, while the user has it open.
+                    val nbLogin = listOfNotNull(s.home.nbManagementUrl?.takeIf { nb && s.nbExit != null }?.let(TsLogin::control)?.host, s.home.nbSignInHost)
+                        .mapNotNull { h -> if (TsLogin.netbirdHost(h)) "domain_suffix" to arr("netbird.io") else page(h) }.distinct()
+                    val login = { id: String -> s.route(id).let { r -> if (r?.tsExit != null) tsLogin else if (r?.nbExit != null) nbLogin else emptyList() } }
+                    // An exit refused because this phone isn't signed in to NetBird lets that page through, or nothing could sign it in.
+                    val signIn = { id: String -> if (s.home.nbSignInHost != null && s.route(id)?.nbExit != null) nbLogin else emptyList() }
                     // A blocked website's names are refused before any rule for your own names has its say: one under it
                     // stays refused, its names with a route of their own aside (they reach their own rule below).
                     if (ruled) for ((id, names) in runs) if (id == BLOCK) add(JsonObject(banned(names) + ("no_drop" to JsonPrimitive(true))))
@@ -830,22 +839,22 @@ object Compiler {
                     // rule that can't run refuses its names here, never leaving them to another resolver. An answer its
                     // tunnel can't carry is refused at once too, never sent in to hang there.
                     if (ruled) for (n in bySpecificity) {
-                        val names = "domain_suffix" to arr(dnsRules[n].names)
-                        if (!placed[n]) { add(cut(n, obj(names, "action" to "reject", "no_drop" to true))); continue }
+                        val names = named(dnsRules[n])
+                        if (!placed[n]) { add(cut(n, obj(*names, "action" to "reject", "no_drop" to true))); continue }
                         // Resolved by the server its Wi-Fi state reaches, as its own lookup was.
                         val paths = if (lan[n]) listOf(lanDns[n] to wifi(true), ruleDns[n] to wifi(false)) else listOf(ruleDns[n] to null)
                         for ((dns, only) in paths)
-                            add(cut(n, obj(names, "action" to "resolve", "server" to dns, "strategy" to "ipv4_only", "disable_optimistic_cache" to true), only))
+                            add(cut(n, obj(*names, "action" to "resolve", "server" to dns, "strategy" to "ipv4_only", "disable_optimistic_cache" to true), only))
                         // On a trusted Wi-Fi the home answers of a paused rule go straight on the network; every other
                         // answer stays the tunnel's, or is refused, exactly as without the pause.
-                        if (lan[n]) add(cut(n, obj(names, "outbound" to "direct"), obj("ip_cidr" to homeRanges), wifi(true)))
+                        if (lan[n]) add(cut(n, obj(*names, "outbound" to "direct"), obj("ip_cidr" to homeRanges), wifi(true)))
                         val within = carries[n]?.let { obj("ip_cidr" to JsonArray(it.map(::JsonPrimitive))) }
-                        add(cut(n, obj(names, "outbound" to ruleTag[n]), within))
-                        if (within != null) add(cut(n, obj(names, "action" to "reject", "no_drop" to true)))
+                        add(cut(n, obj(*names, "outbound" to ruleTag[n]), within))
+                        if (within != null) add(cut(n, obj(*names, "action" to "reject", "no_drop" to true)))
                     }
                     // Never a name a rule of yours answers: that rule decided it above.
                     if (retired.isNotEmpty()) add(if (ruleNames.isEmpty()) obj(*match(retired), "action" to "reject", "no_drop" to true)
-                        else obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*match(retired)), obj(*match(ruleNames), "invert" to true))),
+                        else obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*match(retired)), obj(*named(dnsRules), "invert" to true))),
                             "action" to "reject", "no_drop" to true))
                     if (ruled) network.forEach { add(it) }
                     if (sites.isNotEmpty()) {
@@ -859,31 +868,40 @@ object Compiler {
                             // A blocked website was refused above when rules of your own exist: its routed exceptions reach
                             // their own rule here.
                             if (id == BLOCK && ruled) continue
+                            // A website on a Tailscale or NetBird exit that is itself its sign-in page skips the exit, as for an app.
+                            (if (id in refused) signIn(id) else login(id)).forEach { add(obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*names), obj(it))), "outbound" to "direct")) }
                             if (id in refused) { add(obj(*names, "action" to "reject", "no_drop" to true)); continue }
-                            // A website on a Tailscale exit that is itself a sign-in page skips the exit while the sign-in waits, as for an app.
-                            if (onTs(id)) tsLogin.forEach { add(obj("type" to "logical", "mode" to "and", "rules" to JsonArray(listOf(obj(*names), obj(it))), "outbound" to "direct")) }
                             byWifi(obj(*names, "action" to "resolve", "server" to siteDns(id)), siteDns(id)).forEach { add(it) }
                             network.forEach { add(it) }
                             add(obj(*names, "outbound" to tag(id)))
                         }
                     }
                     for ((id, p) in perApp) {
-                        if (id in refused) { add(obj("package_name" to p, "action" to "reject", "no_drop" to true)); continue }
+                        if (id in refused) {
+                            signIn(id).forEach { add(obj("package_name" to p, it, "outbound" to "direct")) }
+                            add(obj("package_name" to p, "action" to "reject", "no_drop" to true)); continue
+                        }
                         if (i.links[id] is Socks5Link && tcpOnly(id))
                             add(obj("package_name" to p, "network" to "udp", "action" to "reject", "no_drop" to true))
                         // Before its exit's DNS, which an exit node not yet signed in can't answer; Direct resolves locally.
-                        if (onTs(id)) tsLogin.forEach { add(obj("package_name" to p, it, "outbound" to "direct")) }
+                        login(id).forEach { add(obj("package_name" to p, it, "outbound" to "direct")) }
                         byWifi(obj("package_name" to p, "action" to "resolve", "server" to dnsFor(id)), dnsFor(id)).forEach { add(it) }
                         network.forEach { add(it) }
                         add(obj("package_name" to p, "outbound" to tag(id)))
                     }
                     // Everything left follows the default: refused while it has no tunnel, after the LAN and home rules above.
-                    if (defaultBlocked) { add(obj("action" to "reject", "no_drop" to true)); return@putJsonArray }
+                    val ownerless = obj("type" to "logical", "mode" to "and", "rules" to JsonArray(unnamed + obj("network" to "icmp", "invert" to true)), "action" to "reject")
+                    if (defaultBlocked) {
+                        val pages = signIn(s.defaultRoute)
+                        if (pages.isNotEmpty() && barred.isEmpty()) add(ownerless) // it may be an app of another route
+                        pages.forEach { add(obj(it, "outbound" to "direct")) }
+                        add(obj("action" to "reject", "no_drop" to true)); return@putJsonArray
+                    }
                     // A socket without an owner could belong to an app assigned another exit or one that's unavailable.
                     // Hold it before the default's sign-in exception and DNS. Ping follows the VPN default by design.
                     if (s.defaultRoute != DIRECT && (perApp.isNotEmpty() || socksDefault) && barred.isEmpty())
-                        add(obj("type" to "logical", "mode" to "and", "rules" to JsonArray(unnamed + obj("network" to "icmp", "invert" to true)), "action" to "reject"))
-                    if (onTs(s.defaultRoute)) tsLogin.forEach { add(obj(it, "outbound" to "direct")) }
+                        add(ownerless)
+                    login(s.defaultRoute).forEach { add(obj(it, "outbound" to "direct")) }
                     // A connection Android can't name the app of matches no app rule. With Direct as the default it may
                     // be one of an app kept on a VPN, so it is refused rather than sent out on the phone's own connection.
                     // After the LAN and home rules for addresses, before the default's lookup, so its name isn't asked
@@ -945,7 +963,7 @@ object Compiler {
     fun isPrivate(cidr: String) = PRIVATE.any { within(cidr, it) }
 
     /** True when the whole of IPv4 address or network [cidr] lies inside [range]. */
-    private fun within(cidr: String, range: String): Boolean {
+    internal fun within(cidr: String, range: String): Boolean {
         val (a, l) = ipv4(cidr) ?: return false
         val (b, m) = ipv4(range) ?: return false
         return l >= m && (a xor b) shr (32 - m) == 0L
@@ -1098,6 +1116,9 @@ object Compiler {
     /** The DNS search domain Android's tunnel gets for [i]: short tailnet names ("nas") expand to it, as with the Tailscale app. */
     fun searchDomain(i: Input?) = i?.let { trustedSuffix(it.tsSuffix, it.setup.home)?.takeIf { _ -> it.setup.home.tailscale } }
 
+    /** All of them for [i]: the tailnet's ([searchDomain]) and NetBird's, as the NetBird app sets it. */
+    fun searchDomains(i: Input?) = i?.let { listOfNotNull(searchDomain(it), nbHome(it.setup, emptyList(), it.nbNames).second.firstOrNull()?.substringAfter('.')) }.orEmpty()
+
     /**
      * Domains whose lookups the tailnet's DNS answers while Reach your tailnet is on, [reported] being the tailnet domain
      * Tailscale gave: all of ts.net on Tailscale's own server, else only the allowed one. A website rule under them never applies then ([Sites.off]).
@@ -1172,7 +1193,18 @@ object Compiler {
     }
 
     /** The fields of a rule that say which lookups it matches, as against what it does with them. */
-    private val MATCH = setOf("domain_suffix", "query_type", "match_response")
+    private val MATCH = setOf("domain", "domain_suffix", "query_type", "match_response")
+
+    /** What matches the names of [rules], as [DnsRules.covers] reads them. */
+    private fun named(rules: List<DnsRule>): Array<Pair<String, Any>> {
+        val (exact, under) = rules.partition { DnsRules.record(it) && !it.names.startsWith("*.") }
+        return buildList<Pair<String, Any>> {
+            if (exact.isNotEmpty()) add("domain" to arr(*exact.map { it.names }.toTypedArray()))
+            if (under.isNotEmpty()) add("domain_suffix" to arr(*under.map { it.names.removePrefix("*") }.toTypedArray()))
+        }.toTypedArray()
+    }
+
+    private fun named(rule: DnsRule) = named(listOf(rule))
 
     private fun arr(vararg v: String) = JsonArray(v.map(::JsonPrimitive))
 

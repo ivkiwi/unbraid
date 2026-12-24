@@ -239,11 +239,23 @@ data class Home(
      * with it ([app.unbraid.vpn.UnbraidVpn]): from then on the device key alone signs in.
      */
     val nbSetupKey: String? = null,
+    /** Only a setup key is saved so far: no server has taken this phone yet, so the server, key and name can still change. */
+    val nbNew: Boolean = false,
     /**
      * This device's NetBird WireGuard key, made on the phone ([WgKeys]). Kept here, sealed with the rest of the setup and
      * never in a backup, so NetBird itself keeps nothing on disk.
      */
     val nbPrivateKey: String? = null,
+    /** When this phone last signed in to NetBird with a browser (epoch seconds); null = with a setup key. */
+    val nbBrowserSignIn: Long? = null,
+    /** The host of the browser sign-in page the user has open now, which may be another than the server's own; null = no sign-in under way. */
+    val nbSignInHost: String? = null,
+    /** The name this phone gives NetBird as it signs in; null = "unbraid". NetBird keeps the first one. */
+    val nbHost: String? = null,
+    /** NetBird's own DNS rules as last read from a running NetBird ([app.unbraid.vpn.NbStatus.dnsRoutes]). */
+    val nbDns: List<TsDnsRoute> = emptyList(),
+    /** Its server doesn't accept this phone any more: the names of [nbDns] are refused until NetBird runs again. */
+    val nbRefused: Boolean = false,
 ) {
     /**
      * These settings with the pause kept only while [wg] is the same peer as in [old]: another peer (its public key
@@ -252,6 +264,10 @@ data class Home(
     fun trustFollowing(old: Home) = if (wg?.publicKey == old.wg?.publicKey) this else copy(pauseOnWifi = false, trustedWifi = emptyList())
     /** NetBird can start: a management server and this device's key are set (a setup key only until it is registered). */
     val netbirdReady get() = nbManagementUrl != null && nbPrivateKey != null
+    /** Before this phone is signed in: another management server gets neither the setup key nor the device key meant for the last one. */
+    fun nbServer(url: String?) = if (url == nbManagementUrl) this else copy(nbManagementUrl = url, nbSetupKey = null, nbPrivateKey = null, nbNew = false)
+    /** Signed out of NetBird: its server, keys and rules go. */
+    fun withoutNetbird() = copy(netbird = false, nbManagementUrl = null, nbSetupKey = null, nbNew = false, nbPrivateKey = null, nbBrowserSignIn = null, nbSignInHost = null, nbHost = null, nbDns = emptyList(), nbRefused = false)
     /** Which NetBird account (server and device) this is, without the key itself; null when signed out. */
     val nbAccount get() = if (!netbirdReady) null else java.security.MessageDigest.getInstance("SHA-256")
         .digest("$nbManagementUrl\n$nbPrivateKey".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
@@ -285,7 +301,7 @@ data class TsDnsServer(val addr: String, val tailnet: Boolean, val withExitNode:
 
 /**
  * One of the user's own DNS rules: names ending in [names] are answered by [server], through [via] ("ts" = Tailscale,
- * "wg" = home WireGuard). [DnsRules] says what a rule may hold.
+ * "nb" = NetBird, "wg" = home WireGuard). [DnsRules] says what a rule may hold.
  */
 @Serializable
 data class DnsRule(val names: String, val server: String, val via: String)
@@ -307,6 +323,8 @@ data class Prefs(
     val dnsRules: List<DnsRule> = emptyList(),
     /** "Use your tailnet's rules": the tailnet's own DNS rules ([Home.tsDns]) apply too. On by default, as Tailscale does. */
     val tailnetDns: Boolean = true,
+    /** "Use your NetBird network's rules": the same for NetBird's ([Home.nbDns]). */
+    val netbirdDns: Boolean = true,
     /**
      * "Ping over your normal connection": with Direct as the default, ping to the internet goes out on the phone's own
      * connection even while an app is on a VPN. Off, that ping is refused. Refused while an app is on [BLOCK] either way.
@@ -742,7 +760,7 @@ data class Setup(
     /** NetBird runs for its peers and networks or for an exit-node route, once it can sign in. */
     val netbird get() = (home.netbird || nbExit != null) && home.netbirdReady
     /** Nothing goes through a VPN (Direct default, no app on a route, no home tunnel): running protects nothing. */
-    val directOnly get() = defaultRoute == DIRECT && (apps.values + Sites.applied(this).values).all { it == DIRECT } && home.wg == null && !home.tailscale && !home.netbird
+    val directOnly get() = defaultRoute == DIRECT && (apps.values + Sites.applied(this).values).all { it == DIRECT } && home.wg == null && !home.tailscale && !(home.netbird && home.netbirdReady)
 
     /** Website [site] (as [Sites.clean] gives it) on route [routeId], or with no route of its own (null), in profile [name] ([editing]). */
     fun site(name: String?, site: String, routeId: String?) = editing(name) { it.copy(sites = if (routeId == null) it.sites - site else it.sites + (site to routeId)) }
@@ -760,7 +778,8 @@ data class Setup(
     // a NetBird build older than Via reads format 4 as its own and drops the Via.
     val stamped get() = copy(version = when {
         // NetBird signed in too: a local save with it is then never 5, which [Store] reads as the fork's from before signer pins.
-        routes.any { it.nbExit != null } || home.nbManagementUrl != null -> 13
+        // A rule through NetBird is refused as damaged by a build from before it.
+        routes.any { it.nbExit != null } || home.nbManagementUrl != null || prefs.dnsRules.any { it.via == "nb" } -> 13
         perWifi || onWifi.isNotEmpty() -> 12
         prefs.dnsRules.isNotEmpty() || home.tsDns?.routes.orEmpty().isNotEmpty() -> 11
         opts.values.any { it[DISGUISE_OPT] == "shadowsocks" } -> 10

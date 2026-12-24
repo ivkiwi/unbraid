@@ -35,6 +35,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.Density
@@ -169,8 +170,10 @@ internal fun switchFailedText(to: String, kept: String?) = "Couldn't switch to $
  * the service stopped moving because no server works on this network ([stalled]), or an own server whose internet check
  * fails ([notAnswering]); null when none.
  */
-internal fun routeWarning(stalled: Boolean, notAnswering: Boolean, offline: String? = null, proxy: Boolean = false, nbFailed: Boolean = false) = when {
+internal fun routeWarning(stalled: Boolean, notAnswering: Boolean, offline: String? = null, proxy: Boolean = false, nbFailed: Boolean = false, tsDown: Boolean = false, gone: String? = null) = when {
     offline != null -> "$offline is offline: its apps have no internet. Tap to choose another exit."
+    tsDown -> "Tailscale isn't connected: its apps have no internet. Check Tailscale in Settings."
+    gone != null -> "$gone doesn't offer this exit node: its apps have no internet. Tap to choose another exit."
     nbFailed -> "NetBird couldn't connect: its apps have no internet. Check NetBird in Settings."
     stalled -> "Doesn't work on this network"
     notAnswering && proxy -> "Not answering. Check that its proxy app is running."
@@ -325,8 +328,8 @@ internal fun where(r: Route, live: Map<String, Server>) = when {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-/** [quiet]: no sheet, dialog or tour is open over the app (the support card waits for that). [openTailscale]: Settings on Tailscale, or on its Devices page. [openWifiProfiles]: Settings on Profiles by Wi-Fi. */
-fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Boolean = true, openProxy: (String) -> Unit = {}, openTailscale: (Boolean) -> Unit = {}, openWifiProfiles: () -> Unit = {}, openPicker: (String) -> Unit) {
+/** [quiet]: no sheet, dialog or tour is open over the app (the support card waits for that). [openTailscale], [openNetbird]: Settings on that network, or on its Devices page. [openWifiProfiles]: Settings on Profiles by Wi-Fi. */
+fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Boolean = true, openProxy: (String) -> Unit = {}, openTailscale: (Boolean) -> Unit = {}, openNetbird: (Boolean) -> Unit = {}, openWifiProfiles: () -> Unit = {}, openPicker: (String) -> Unit) {
     val reveal = firstShow("routes")
     val context = LocalContext.current
     val openSettings = { action: String -> runCatching { context.startActivity(Intent(action)) } }
@@ -503,8 +506,9 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
         Box(if (adding) Modifier.clearAndSetSemantics {} else Modifier) {
             Screen(
                 state = scroll,
+                scrollHeader = shortScreen(),
                 overline = "",
-                overlineContent = { Status(vpn, switching != null, setup.activeRoutes.count { offlineExit(vpn, it) != null || nbFailed(vpn, it) }) },
+                overlineContent = { Status(vpn, switching != null, setup.activeRoutes.count { exitDown(vpn, it) }) },
                 title = if (switching != null) "Switching" else when (vpn.phase) {
                     Phase.On -> if (setup.directOnly) "Connected" else "Protected"
                     Phase.Paused -> "Paused"; Phase.Connecting -> "Connecting"; Phase.Off -> "Unprotected"
@@ -609,9 +613,9 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                         RouteRow(
                             // No icons when the app list can't be trusted, as the card before it showed none then.
                             ui, setup, displayed, live, if (hideApps || !disclosed) emptyList() else defaultPkgs, labels, lit, RoundedCornerShape(24.dp),
-                            exit = exitOf(shown.defaultRoute)?.takeIf { offlineExit(vpn, route) == null && !nbFailed(vpn, route) }?.let { it to pendingOf(it) },
+                            exit = exitOf(shown.defaultRoute)?.takeIf { !exitDown(vpn, route) }?.let { it to pendingOf(it) },
                             keyNote = keyNote(route),
-                            warning = routeWarning(lit && shown.defaultRoute in vpn.stalled, lit && shown.defaultRoute in vpn.notAnswering, offlineExit(vpn, route)?.name?.takeIf { lit }, route?.socks5 != null, lit && nbFailed(vpn, route)) ?: mullvadWarning(shown.defaultRoute),
+                            warning = routeWarning(lit && shown.defaultRoute in vpn.stalled, lit && shown.defaultRoute in vpn.notAnswering, offlineExit(vpn, route)?.name?.takeIf { lit }, route?.socks5 != null, lit && nbFailed(vpn, route), lit && tsDown(vpn, route), exitGone(vpn, route)?.takeIf { lit }) ?: mullvadWarning(shown.defaultRoute),
                             appsLabel = defaultLabel(defaultPkgs.size.takeIf { disclosed && !hideApps }, chosenDefault),
                             meta = displayed?.let { place(it, live, setup.routes) } ?: "No VPN for these apps",
                             outline = tint ?: Ink.line, soft = tint?.copy(alpha = 0.12f)?.compositeOver(Ink.surface),
@@ -641,9 +645,9 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                     val route = shown.route(id)
                     Rise("routes", i + 1, reveal) { RouteRow(
                         ui, setup, route?.let(::placeRoute), live, byRoute[id].orEmpty(), labels, lit, groupShape(i, exceptions.size), sites = sitesBy[id].orEmpty(), hideApps = hideApps,
-                        exit = if (route == null || offlineExit(vpn, route) != null || nbFailed(vpn, route)) null else exitOf(id)?.let { it to pendingOf(it) },
+                        exit = if (route == null || exitDown(vpn, route)) null else exitOf(id)?.let { it to pendingOf(it) },
                         keyNote = keyNote(route),
-                        warning = routeWarning(lit && id in vpn.stalled, lit && id in vpn.notAnswering, offlineExit(vpn, route)?.name?.takeIf { lit }, route?.socks5 != null, lit && nbFailed(vpn, route)) ?: mullvadWarning(id), blocked = id == BLOCK,
+                        warning = routeWarning(lit && id in vpn.stalled, lit && id in vpn.notAnswering, offlineExit(vpn, route)?.name?.takeIf { lit }, route?.socks5 != null, lit && nbFailed(vpn, route), lit && tsDown(vpn, route), exitGone(vpn, route)?.takeIf { lit }) ?: mullvadWarning(id), blocked = id == BLOCK,
                     ) { sheet = id } }
                 }
                 if (hideApps) item(key = "verifyApps") {
@@ -655,16 +659,21 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                 }
                 // One home is one row; with both, Tailscale's row and the Home tunnel's are drawn one under the other.
                 val homes = homeRows(setup.home)
-                // NetBird is a home of its own, drawn after the others; nothing to open from it here.
-                val nbHome = setup.home.netbird && setup.home.netbirdReady
-                if (homes.isNotEmpty() || nbHome) item(key = "home") {
+                // NetBird is a home of its own, drawn after the others.
+                if (homes.isNotEmpty() || setup.home.netbird) item(key = "home") {
                     SectionLabel("Home network", tall = true)
                     homes.forEach { (tailscale, title) ->
                         // A sign-in Tailscale still waits for is what its row opens; otherwise its devices.
                         HomeRow(setup.home, tailscale = tailscale, title = title, lit = on, signIn = tailscale && tsShownSignIn(tsStored, tsSignIn, on && vpn.tsState == "NeedsLogin") == null, devices = tsDir?.takeIf { on }?.others, approval = on && vpn.tsState == "NeedsMachineAuth", paused = on && wifi.paused, wifiName = wifi.name) { openTailscale(it) }
                     }
-                    if (nbHome) HomeRow(setup.home, tailscale = false, title = vpn.nb?.networks?.joinToString(", ")?.ifEmpty { null } ?: "Your network",
-                        lit = on, signIn = false, devices = null, approval = false, via = if (on && vpn.nb?.state == "failed") "NetBird · Couldn't connect" else "NetBird") {}
+                    if (setup.home.netbird) {
+                        val nb = vpn.nb.takeIf { on }
+                        val signIn = !setup.home.netbirdReady || setup.home.nbRefused || nb?.needsLogin == true
+                        // Settings has the sign-in and says what failed; otherwise a tap shows the devices.
+                        val settings = signIn || nb?.state == "failed"
+                        HomeRow(setup.home, tailscale = false, title = nb?.routes?.joinToString(", ")?.ifEmpty { null } ?: "Your NetBird network",
+                            lit = on, signIn = settings, devices = null, approval = false, via = nbHomeLine(signIn, nb)) { openNetbird(it) }
+                    }
                 }
                 if (setup.activeRoutes.count { !it.imported && it.loc.provider == "nord" } > 6) item(key = "note") {
                     Text(
@@ -882,11 +891,32 @@ private fun SheetAction(text: String, color: Color = Ink.text, onClick: () -> Un
 internal fun offlineExit(vpn: VpnState, r: Route?) = r?.tsExit?.takeIf { vpn.tsState == "Running" && vpn.servers[r.id]?.host == it }
     ?.let { ip -> vpn.tsExitNodes.firstOrNull { it.ip == ip } }?.takeIf { !it.online }
 
+/** Tailscale states in which it carries nothing until someone acts. */
+internal val TS_DOWN = setOf("NeedsLogin", "NeedsMachineAuth", "InUseOtherUser", "Stopped")
+
+/** Route [r] runs through a Tailscale exit node in the engine now while Tailscale is signed out or stopped: its apps get no internet. */
+internal fun tsDown(vpn: VpnState, r: Route?) = r?.tsExit != null && vpn.servers[r.id]?.host == r.tsExit && vpn.tsState in TS_DOWN
+
 /**
- * Route [r] runs through a NetBird exit node in the engine now while NetBird reports it failed (a refused sign-in): its
- * apps get no internet. Not from a node's online flag: a working peer may connect only on its first packet.
+ * Route [r] runs through a NetBird exit node in the engine now while NetBird reports it failed (a refused sign-in) or can't
+ * reach its server: its apps get no internet. Not from a node's online flag: a working peer may connect only on its first packet.
  */
-internal fun nbFailed(vpn: VpnState, r: Route?) = r?.nbExit != null && vpn.servers[r.id]?.host == r.nbExit && vpn.nb?.state == "failed"
+internal fun nbFailed(vpn: VpnState, r: Route?) = r?.nbExit != null && vpn.servers[r.id]?.host == r.nbExit && (vpn.nb?.state == "failed" || vpn.nb?.retrying == true)
+
+/**
+ * "NetBird" or "Tailscale" when route [r] runs through an exit node that one, running, doesn't list: it was removed, or
+ * this phone may not use it. A Tailscale device typed by its name isn't judged.
+ */
+internal fun exitGone(vpn: VpnState, r: Route?): String? = when {
+    r == null -> null
+    r.nbExit != null -> "NetBird".takeIf { vpn.servers[r.id]?.host == r.nbExit && vpn.nb?.running == true && vpn.nb.exitNodes.none { it.id == r.nbExit } }
+    r.tsExit != null && app.unbraid.data.Filters.IPV4.matches(r.tsExit) ->
+        "Tailscale".takeIf { vpn.servers[r.id]?.host == r.tsExit && vpn.tsState == "Running" && vpn.tsExitNodes.none { it.ip == r.tsExit } }
+    else -> null
+}
+
+/** Route [r]'s exit node or its network carries nothing now, as its card says. */
+internal fun exitDown(vpn: VpnState, r: Route?) = offlineExit(vpn, r) != null || tsDown(vpn, r) || nbFailed(vpn, r) || exitGone(vpn, r) != null
 
 /** The header line while connected: how long, or how many routes wait for their exit device ([waiting]). */
 internal fun connectedLabel(elapsed: String, waiting: Int) = if (waiting == 0) "Connected · $elapsed" else "Connected · ${if (waiting == 1) "1 route" else "$waiting routes"} waiting"
@@ -1026,7 +1056,7 @@ private fun RouteRow(
     // Everything about the exit reads together on the right, its address under its server. A long (IPv6) address takes
     // a line of its own under the row; at large text the row stacks, apps above the exit, so nothing is cut away.
     val wide = exit?.first?.ip?.contains(':') == true
-    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val stacked = stackedRows()
     // The default row says more than an exception ("123 apps · 12 chosen", the server): its lines wrap, as its card's did.
     val full = appsLabel != null
     val apps = @Composable {
@@ -1121,6 +1151,14 @@ internal fun homeLine(tailscale: Boolean, wgHost: String?, signIn: Boolean, devi
     else -> "Tailscale ›"
 }
 
+/** [homeLine] for NetBird: a sign-in or a failure is what a tap goes to, else its devices. */
+internal fun nbHomeLine(signIn: Boolean, nb: app.unbraid.vpn.NbStatus?): String = when {
+    signIn -> "NetBird · Sign-in needed ›"
+    nb?.state == "failed" || nb?.retrying == true -> "NetBird · Couldn't connect ›"
+    nb?.running == true -> "NetBird · ${if (nb.peers.size == 1) "1 device" else "${nb.peers.size} devices"} ›"
+    else -> "NetBird ›"
+}
+
 /**
  * What the Home network section draws, in order: which home each row is ([Pair.first]: Tailscale or the Home tunnel)
  * and its title. One home keeps the single row it always had; with both, the section draws Tailscale's row and the
@@ -1141,11 +1179,12 @@ private fun HomeRow(
     home: Home, tailscale: Boolean, title: String, lit: Boolean, signIn: Boolean, devices: Int?, approval: Boolean,
     paused: Boolean = false, wifiName: String? = null, via: String? = null, open: (Boolean) -> Unit,
 ) {
-    // [via]: the line of a home [homeLine] doesn't know (NetBird).
+    // [via]: the line of a home [homeLine] doesn't know (NetBird), which opens as Tailscale's does.
+    val opens = tailscale || via != null
     val line = via ?: homeLine(tailscale, home.wg?.endpoint?.substringBeforeLast(':'), signIn, devices, approval, paused, wifiName)
     // Paused on a trusted Wi-Fi the Home tunnel carries nothing: the row is drawn as one that isn't lit.
     val inUse = lit && !(paused && !tailscale)
-    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val stacked = stackedRows()
     val shape = RoundedCornerShape(24.dp)
     val apps = @Composable {
         Box(Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(Ink.surfaceTop), Alignment.Center) { Icon(Icons.apps, null, Modifier.size(16.dp), tint = Ink.text) }
@@ -1153,13 +1192,13 @@ private fun HomeRow(
     }
     val where = @Composable { end: Boolean ->
         Text(title,
-            style = Type.title, color = Ink.text, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis, textAlign = if (end) TextAlign.End else null)
+            style = Type.title, color = Ink.text, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (end) TextAlign.End else null)
         // What a tap opens stands out from the rest of the line: the devices, or the sign-in it waits for.
-        val rest = line.removePrefix("Tailscale · ").takeIf { it != line }
+        val rest = line.substringAfter(" · ").takeIf { opens && it != line }
         // One text, so a narrow row wraps the action onto a second line instead of cutting it.
         val text = androidx.compose.ui.text.buildAnnotatedString {
             if (rest == null) append(line) else {
-                append("Tailscale · ")
+                append(line.removeSuffix(rest))
                 withStyle(androidx.compose.ui.text.SpanStyle(color = if (signIn) Ink.accent else Ink.route(3), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(rest) }
             }
         }
@@ -1168,7 +1207,7 @@ private fun HomeRow(
     Column(
         Modifier.padding(horizontal = Gutter, vertical = 1.dp).fillMaxWidth().heightIn(min = 72.dp).clip(shape).background(Ink.surface)
             .border(1.5.dp, if (inUse) Ink.route(3) else Ink.line, shape)
-            .then(if (tailscale) Modifier.tap({ open(!signIn) }, if (signIn) "Open Tailscale settings" else "Show devices", Role.Button) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
+            .then(if (opens) Modifier.tap({ open(!signIn) }, if (signIn) "Open ${if (tailscale) "Tailscale" else "NetBird"} settings" else "Show devices", Role.Button) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(if (stacked) 10.dp else 6.dp, Alignment.CenterVertically),
     ) {
         if (stacked) {
@@ -1183,6 +1222,13 @@ private fun HomeRow(
             Slot { RouteMark("HM", if (inUse) Ink.route(3) else Ink.dim, Modifier.clearAndSetSemantics {}, hops = 0) }
         }
     }
+}
+
+/** Large text, or a narrow phone with somewhat larger text: a row's apps go above its exit, which side by side is cut. */
+@Composable
+private fun stackedRows(): Boolean {
+    val scale = LocalDensity.current.fontScale
+    return scale >= 1.5f || LocalConfiguration.current.screenWidthDp / scale < 330
 }
 
 /** The apps column of every row on Routes: one width, so the exits and their chips line up. */

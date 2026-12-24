@@ -407,6 +407,22 @@ class CompilerTest {
             assertTrue(r.indexOfFirst { it["outbound"]?.jsonPrimitive?.content == Compiler.NB_TAG && "ip_cidr" in it } in 0 until stale)
         }
         assertTrue(exitOnly.rules().none { it["action"]?.jsonPrimitive?.content == "reject" && "domain" in it && "domain_suffix" !in it && "package_name" !in it })
+        // The name chosen for this phone is what it signs in with.
+        assertEquals("unbraid", ep.str("hostname"))
+        assertEquals("my-phone", run(s.copy(home = nbHome.copy(nbHost = "my-phone")))["endpoints"]!!.jsonArray.map { it.jsonObject }.single { it.str("type") == "netbird" }.str("hostname"))
+        // Local names through NetBird: a server there is asked through it, names NetBird answers itself by its own DNS (also
+        // before any peer is known), and a rule of yours the same way.
+        val named = s.copy(prefs = Prefs(dnsRules = listOf(app.unbraid.data.DnsRule("lan", "192.168.77.1", "nb"))), home = nbHome.copy(nbDns = listOf(
+            app.unbraid.data.TsDnsRoute("corp.example", listOf(app.unbraid.data.TsDnsServer("100.101.0.53:53", true, false))), app.unbraid.data.TsDnsRoute("own.example", emptyList()))))
+        val local = run(named, names = emptyList())
+        fun server(name: String) = local["dns"]!!.jsonObject["rules"]!!.jsonArray.map { it.jsonObject }.first { r -> (r["domain_suffix"] ?: r["domain"]).toString().contains("\"$name\"") && "server" in r }.str("server")!!
+        for ((name, ip) in listOf("lan" to "192.168.77.1", "corp.example" to "100.101.0.53")) local.dnsServers()[server(name)]!!.let { assertEquals(ip, it.str("server")); assertEquals(Compiler.NB_TAG, it.str("detour")) }
+        assertEquals("dns-netbird", server("own.example")); assertTrue("dns-netbird" in local.dnsServers())
+        // Its own record is that name alone; a wildcard one the names under it.
+        val records = run(s.copy(home = nbHome.copy(nbDns = listOf(app.unbraid.data.TsDnsRoute("*.dev.example", emptyList()), app.unbraid.data.TsDnsRoute("own.example", emptyList())))), names = emptyList())
+        val asked = records["dns"]!!.jsonObject["rules"]!!.jsonArray.map { it.jsonObject }.filter { it.str("server") == "dns-netbird" }
+        assertEquals(setOf("""["own.example"]"""), asked.mapNotNull { it["domain"]?.toString() }.toSet())
+        assertEquals(setOf("""[".dev.example"]"""), asked.mapNotNull { it["domain_suffix"]?.toString() }.toSet())
         // One exit node at a time.
         val two = s.copy(routes = s.routes + Route("nby", nbExit = "exit-other", hue = 4), apps = s.apps + ("com.m" to "nby"))
         assertThrows(IllegalArgumentException::class.java) { run(two) }
@@ -865,6 +881,34 @@ class CompilerTest {
         val filtered = direct.copy(prefs = direct.prefs.copy(filter = Filter(id = "quad9", directApps = true)))
         assertEquals(traffic.HELD, unknown(filtered))
         assertEquals("r-nl", unknown(filtered, kin = setOf("com.a")))
+    }
+
+    /** An app on a NetBird exit reaches NetBird's sign-in page outside it: the exit is gone once the server wants a new sign-in. */
+    @Test fun netbirdsSignInPageSkipsItsOwnExit() {
+        val traffic = app.unbraid.data.RestoreTraffic
+        fun exit(url: String, pkg: String?, name: String, page: String? = null, blocked: Set<String> = emptySet()): String? {
+            val s = example.copy(defaultRoute = "nbx", routes = example.routes + Route("nbx", nbExit = "exit-home"), apps = mapOf("com.a" to "us", "com.n" to "nbx"),
+                home = example.home.copy(nbManagementUrl = url, nbPrivateKey = key, nbSignInHost = page))
+            return traffic.connect(app.unbraid.data.RestoreTraffic.Config(Compiler.compile(Compiler.Input(s, links(s) - blocked, "app.unbraid", false, "/tmp/ts", "/tmp/cache.db", blocked = blocked)), s), setOfNotNull(pkg), name)?.exit
+        }
+        for (pkg in listOf("com.default", "com.n")) {
+            assertEquals("direct", exit("https://api.netbird.io", pkg, "login.netbird.io"))
+            assertEquals("direct", exit("https://nb.example.net:8443", pkg, "nb.example.net"))
+            assertEquals(Compiler.NB_TAG, exit("https://nb.example.net:8443", pkg, "login.netbird.io"))
+            assertEquals(Compiler.NB_TAG, exit("https://api.netbird.io", pkg, "example.net"))
+            // Your own server may send the browser to a sign-in page on another host.
+            assertEquals("direct", exit("https://nb.example.net:8443", pkg, "sso.example.com", page = "sso.example.com"))
+            assertEquals(Compiler.NB_TAG, exit("https://nb.example.net:8443", pkg, "sso.example.com"))
+        }
+        assertEquals("r-us", exit("https://api.netbird.io", "com.a", "login.netbird.io")) // another exit keeps carrying it
+        // The exit refused, as while this phone isn't signed in: the open page is still let through, nothing else.
+        for (pkg in listOf("com.default", "com.n")) {
+            assertEquals("direct", exit("https://nb.example.net:8443", pkg, "sso.example.com", page = "sso.example.com", blocked = setOf("nbx")))
+            assertNotEquals("direct", exit("https://nb.example.net:8443", pkg, "example.net", page = "sso.example.com", blocked = setOf("nbx")))
+            assertNotEquals("direct", exit("https://nb.example.net:8443", pkg, "sso.example.com", blocked = setOf("nbx")))
+        }
+        // One Android can't name the app of may be com.a's, on another route: never let out by the page's rule.
+        assertNotEquals("direct", exit("https://nb.example.net:8443", null, "sso.example.com", page = "sso.example.com", blocked = setOf("nbx")))
     }
 
     @Test fun aVpnDefaultsOwnerGuardPreservesExplicitRouteExceptions() {

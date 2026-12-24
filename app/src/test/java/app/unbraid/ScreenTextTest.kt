@@ -48,6 +48,8 @@ import app.unbraid.ui.routeWarning
 import app.unbraid.ui.connectedLabel
 import app.unbraid.ui.homeLine
 import app.unbraid.ui.homeRows
+import app.unbraid.ui.nbHomeLine
+import app.unbraid.ui.nbDevicesWait
 import app.unbraid.ui.missingAppsText
 import app.unbraid.ui.summary
 import app.unbraid.ui.pausedLabel
@@ -394,6 +396,26 @@ class ScreenTextTest {
         // Signed in, waiting for the server to approve this phone: no sign-in to offer.
         assertEquals("Tailscale · Waiting for approval ›", homeLine(true, null, true, null, approval = true))
         assertEquals("Tailscale · 5 devices ›", homeLine(true, null, false, 5, approval = true))
+    }
+
+    /** NetBird's row reads the same way, and a failure is named before its devices. */
+    @Test fun netbirdsHomeRowSaysWhereATapGoes() {
+        val peer = app.unbraid.vpn.NbStatus.Peer("nas.netbird.cloud", "100.101.0.7")
+        val runs = app.unbraid.vpn.NbStatus("running", peers = listOf(peer))
+        assertEquals("NetBird · Sign-in needed ›", nbHomeLine(true, null))
+        assertEquals("NetBird ›", nbHomeLine(false, null))
+        assertEquals("NetBird ›", nbHomeLine(false, app.unbraid.vpn.NbStatus("starting")))
+        assertEquals("NetBird · 1 device ›", nbHomeLine(false, runs))
+        assertEquals("NetBird · 0 devices ›", nbHomeLine(false, runs.copy(peers = emptyList())))
+        assertEquals("NetBird · Couldn't connect ›", nbHomeLine(false, app.unbraid.vpn.NbStatus("failed")))
+        assertEquals("NetBird · Couldn't connect ›", nbHomeLine(false, app.unbraid.vpn.NbStatus("starting", error = "no route")))
+        // The Devices page while it has none to show: what to do, and whether Connect is offered.
+        val on = app.unbraid.vpn.VpnState.Phase.On
+        assertEquals("Sign in to NetBird first" to false, nbDevicesWait(false, on, null))
+        assertEquals("Sign in to NetBird first" to false, nbDevicesWait(true, on, app.unbraid.vpn.NbStatus("failed", needsLogin = true)))
+        assertEquals("Connect to load devices" to true, nbDevicesWait(true, app.unbraid.vpn.VpnState.Phase.Off, null))
+        assertEquals("NetBird couldn't connect" to false, nbDevicesWait(true, on, app.unbraid.vpn.NbStatus("failed")))
+        assertEquals("Waiting for NetBird…" to false, nbDevicesWait(true, on, null))
     }
 
     /** Paused on a trusted Wi-Fi, the home row says where its traffic goes instead, and names the Wi-Fi it is paused on. */

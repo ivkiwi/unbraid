@@ -79,16 +79,18 @@ object FakePool {
      * what ran never turns either back on.
      * Either way never as a NetBird account signed out of or replaced since ([nbAccount], the saved one): NetBird is
      * left out and its routes wait, as they would on a reload. [nbMap]: the networks and names that account reports now.
+     * [nbSignInHost]: the sign-in page open now; one closed since is no way around the exit any more.
      */
     fun restoreInput(last: Compiler.Input, block: Int?, spent: Int?, probe: Pair<Int, String>, tsSuffixAllowed: String?, tsSuffix: String?,
                      lockdown: Boolean, tsLoginPending: Boolean, move: Boolean, verify: (Setup) -> Setup = { it }, socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
                      taildrop: app.unbraid.data.TaildropSnapshot = app.unbraid.data.TaildropSnapshot(false, 0), inbound: Compiler.Inbound? = null,
-                     nbAccount: String? = last.setup.home.nbAccount, nbMap: Pair<List<String>, List<String>> = last.nbNetworks to last.nbNames, kin: (Setup) -> Set<String>): Compiler.Input {
+                     nbAccount: String? = last.setup.home.nbAccount, nbMap: Pair<List<String>, List<String>> = last.nbNetworks to last.nbNames,
+                     nbSignInHost: String? = last.setup.home.nbSignInHost, kin: (Setup) -> Set<String>): Compiler.Input {
         val checked = verify(last.setup)
         val sameNb = nbAccount == last.setup.home.nbAccount
         val nbGone = if (sameNb) emptySet() else last.setup.routes.filter { it.nbExit != null }.mapTo(HashSet()) { it.id }
         val home = (if (move) checked.home else checked.home.copy(tsSuffixAllowed = tsSuffixAllowed))
-            .let { if (sameNb) it else it.copy(netbird = false, nbManagementUrl = null, nbSetupKey = null, nbPrivateKey = null) }
+            .let { if (sameNb) it else it.withoutNetbird() }.let { h -> h.copy(nbSignInHost = h.nbSignInHost?.takeIf { it == nbSignInHost }) }
         val setup = checked.copy(home = home)
         val blockNetwork = if (move) last.lockdown || lockdown && last.socksBridges.isNotEmpty() else lockdown
         return Compiler.Input(setup, last.links - nbGone, last.selfPackage, blockNetwork, last.tsDir, last.cacheFile, if (move) last.tsSuffix else tsSuffix, probe,
@@ -136,21 +138,22 @@ object FakePool {
     }
 
     /**
-     * [input] answering the names of [saved]'s own DNS rules and its tailnet's ([DnsRules.all]; [saved] as for
+     * [input] answering the names of [saved]'s own DNS rules, its NetBird network's and its tailnet's ([DnsRules.all]; [saved] as for
      * [blockedPlain]) only as saved: a rule that ran exactly so (same names, server and tunnel, the same home WireGuard
      * peer, Tailscale setup or default route, placeable then and now) keeps running, a new, changed or no longer placeable
      * one has its names refused, a removed one is gone. Refused is a copy of the rule on no tunnel, which
      * [DnsRules.placeable] never places, so the compiler refuses its names at the lookup and at the connection. The
-     * tailnet's rules are then held as rules of the input's own, the switch off, so a later copy can't change them. It lives
+     * networks' rules are then held as rules of the input's own, the switches off, so a later copy can't change them. It lives
      * in this input only, never saved, and stays through every later restore and move: such a copy never ran as saved.
      * Nothing to change (a setup without rules too): [input] itself.
      */
     fun ruled(input: Compiler.Input, saved: Setup): Compiler.Input {
         val rules = rules(input, saved)
         // A copy or switch of the tailnet's that differs is held too, though it gives the same rules now: it may not later.
-        val held = !input.setup.prefs.tailnetDns || input.setup.home.tsDns == saved.home.tsDns && saved.prefs.tailnetDns
+        val held = (!input.setup.prefs.tailnetDns || input.setup.home.tsDns == saved.home.tsDns && saved.prefs.tailnetDns) &&
+            (!input.setup.prefs.netbirdDns || input.setup.home.nbDns == saved.home.nbDns && saved.prefs.netbirdDns)
         if (held && rules == running(input)) return input
-        return Compiler.Input(input.setup.copy(prefs = input.setup.prefs.copy(dnsRules = rules, tailnetDns = false)), input.links, input.selfPackage, input.lockdown, input.tsDir,
+        return Compiler.Input(input.setup.copy(prefs = input.setup.prefs.copy(dnsRules = rules, tailnetDns = false, netbirdDns = false)), input.links, input.selfPackage, input.lockdown, input.tsDir,
             input.cacheFile, input.tsSuffix, input.probe, input.fakeBlock, input.blocked, input.tsLoginPending, input.blockedKin, input.socksBridges, tsName = input.tsName, taildrop = input.taildrop, taildropMinFree = input.taildropMinFree, inbound = input.inbound, nbNetworks = input.nbNetworks, nbNames = input.nbNames)
     }
 
@@ -170,10 +173,11 @@ object FakePool {
 
     /**
      * Whether tunnel [via] is the one it was: the same home WireGuard peer, the same default route as set (its server,
-     * provider or Tailscale exit, not only its id), or Tailscale on the same control server.
+     * provider or Tailscale exit, not only its id), the same NetBird sign-in, or Tailscale on the same control server.
      */
     private fun sameTunnel(via: String, s: Setup, t: Setup) = when (via) {
         "wg" -> s.home.wg == t.home.wg
+        "nb" -> s.home.netbird == t.home.netbird && s.home.nbAccount == t.home.nbAccount
         DnsRules.VIA_EXIT -> s.route(s.defaultRoute).let { it != null && it == t.route(t.defaultRoute) }
         else -> s.home.tailscale == t.home.tailscale && s.home.tsControlUrl == t.home.tsControlUrl
     }

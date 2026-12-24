@@ -55,9 +55,11 @@ import app.unbraid.data.Setup
 import app.unbraid.data.MAX_PROFILES
 import app.unbraid.vpn.Profiles
 import app.unbraid.data.WgConf
+import app.unbraid.vpn.NbSignIn
 import app.unbraid.vpn.UnbraidVpn
 import app.unbraid.vpn.AutoSwitch
 import app.unbraid.vpn.VpnState
+import io.nekohasekai.libbox.Libbox
 import app.unbraid.vpn.TsLogin
 import java.io.File
 import kotlinx.coroutines.CoroutineStart
@@ -175,6 +177,19 @@ internal fun Setup.allowsLocalProxy(target: String?, proxyPackage: String? = nul
         (profiles + live).none { target in it.sites.values }
 }
 
+/** Said while a device signed out of here is still listed there. */
+private const val NB_LEFT = "Couldn't remove this phone from your NetBird network. Remove it in the NetBird dashboard."
+
+/** The NetBird routes the picker says will change. A route only another profile lists stays there. */
+internal fun Setup.nbReplacements(target: String, draft: String?): List<Route> {
+    val listed = offered(draft).filter { it.nbExit != null }
+    if (draft != null) return listed // draftNbExit gives the profile its own copies of shared routes
+    val active = activeRoutes.filter { it.nbExit != null && it in listed }
+    // Editing an idle route changes it alone. Adding a route reuses an idle one when none is in use.
+    listed.firstOrNull { it.id == target && it !in active }?.let { return listOf(it) }
+    return active.ifEmpty { listed.take(1) }
+}
+
 /** Removed routes' apps follow the default. The default itself never moves: check [Setup.refusesRemoving] first. */
 private fun Setup.without(gone: Set<String>) = copy(routes = routes.filter { it.id !in gone }, apps = apps.filterValues { it !in gone })
 
@@ -282,7 +297,7 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     /** Signed-in provider accounts, keyed by provider id. */
     val accounts = store.accounts
     // A running VPN keeps its controls, also after its last provider signed out (its routes' apps wait blocked).
-    private val _signedIn = MutableStateFlow(store.accounts.value.isNotEmpty() || store.setup.value.routes.any { it.imported } || store.setup.value.servers.isNotEmpty() || store.setup.value.home.tailscale || store.setup.value.home.netbirdReady || vpn.value.phase != VpnState.Phase.Off)
+    private val _signedIn = MutableStateFlow(store.accounts.value.isNotEmpty() || store.setup.value.routes.any { it.imported } || store.setup.value.servers.isNotEmpty() || store.setup.value.home.tailscale || store.setup.value.home.netbird || store.setup.value.home.netbirdReady || vpn.value.phase != VpnState.Phase.Off)
     val signedIn = _signedIn.asStateFlow()
     private val _countries = MutableStateFlow<Map<String, List<app.unbraid.data.Country>>>(emptyMap())
     /** Server catalog per provider id. */
@@ -458,7 +473,7 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     /** Puts the report for a bug report on the clipboard, marked sensitive so Android hides its preview. */
     fun copyReport() {
         val text = Report.build(
-            BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")", BuildConfig.FLAVOR, android.os.Build.VERSION.RELEASE, android.os.Build.MODEL,
+            BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")", BuildConfig.FLAVOR + ", ivkiwi/unbraid fork", android.os.Build.VERSION.RELEASE, android.os.Build.MODEL,
             setup.value, vpn.value, UnbraidVpn.running, apps.value.size.takeIf { disclosed.value },
         )
         val clip = android.content.ClipData.newPlainText("unbraid report", text)
@@ -733,7 +748,7 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
 
     /** Nothing left to route through: back to the first-run screen, but never by stopping a running VPN (its apps stay blocked). */
     private fun resetIfEmpty() {
-        if (vpn.value.phase == VpnState.Phase.Off && store.accounts.value.isEmpty() && store.setup.value.routes.none { it.imported } && store.setup.value.servers.isEmpty() && !store.setup.value.home.tailscale && !store.setup.value.home.netbirdReady) signOut()
+        if (vpn.value.phase == VpnState.Phase.Off && store.accounts.value.isEmpty() && store.setup.value.routes.none { it.imported } && store.setup.value.servers.isEmpty() && !store.setup.value.home.tailscale && !store.setup.value.home.netbird && !store.setup.value.home.netbirdReady) signOut()
     }
 
     /** A new control server or auth key means a new node: drop the old Tailscale state and reconnect fresh. */
@@ -814,25 +829,28 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
         return null
     }
 
+    /** The NetBird server to sign in at (null = NetBird's own) and the name this phone gives it. Both only before signing in: a server knows a phone by its first name. */
+    fun setNetbirdServer(url: String?) { NbSignIn.cancel(); setHome { if (it.netbirdReady && !it.nbNew) it else it.nbServer(url ?: NbSignIn.CLOUD.takeIf { _ -> it.nbNew }) } }
+    fun setNbHost(name: String?) { setHome { if (it.netbirdReady && !it.nbNew) it else it.copy(nbHost = name) } }
+
+    /** Signs in to NetBird with the browser, at the chosen server: for the first time, or again once the server asks for it. */
+    fun signInNetbird() { nbSignedInAgain(); NbSignIn.start() }
+
     /**
-     * Signs in to NetBird with [url] and [key] and turns it on; the running engine picks it up on its own. Another
-     * management server means another device, with a new key of its own; a new setup key on the same server keeps it.
+     * Signs in to NetBird with setup key [key] at the chosen server; the running engine picks it up on its own. This
+     * phone's own key stays when it has one, so it stays the same device there.
      */
-    fun setNetbird(url: String, key: String) {
-        val h = setup.value.home
-        if (url == h.nbManagementUrl && key == h.nbSetupKey && h.nbPrivateKey != null) { clearClipboardIf(key); return } // nothing changed
-        // Exit nodes are named by their account: the same name on another server is another node.
-        if (h.netbirdReady && url != h.nbManagementUrl && setup.value.nbRoutes.isNotEmpty()) {
-            notice.value = "Your NetBird exit-node route belongs to the current server. Remove the route or sign out of NetBird first."
-            return
-        }
-        val same = url == h.nbManagementUrl && h.nbPrivateKey != null
-        val device = h.nbPrivateKey?.takeIf { same } ?: WgKeys.generate().private
+    fun setNetbird(key: String) {
+        NbSignIn.cancel(); nbSignedInAgain()
+        // Nothing changes in the setup, so nothing restarts by itself.
+        if (key == setup.value.home.nbSetupKey && vpn.value.nb?.state == "failed") notice.value = "This key is saved already. To try it once more, disconnect and connect again."
         // A first sign-in turns NetBird on; a new key for the one set up keeps the user's choice.
-        if (!setHome { it.copy(netbird = if (it.netbirdReady) it.netbird else true, nbManagementUrl = url, nbSetupKey = key, nbPrivateKey = device) }) return
-        if (!same) store.dropNbMap() // the old account's map is of no use (and is bound to it anyway)
-        clearClipboardIf(key)
+        if (setHome { it.copy(netbird = it.netbird || !it.netbirdReady, nbManagementUrl = it.nbManagementUrl ?: NbSignIn.CLOUD, nbSetupKey = key, nbNew = it.nbNew || !it.netbirdReady,
+                nbPrivateKey = it.nbPrivateKey ?: WgKeys.generate().private) }) clearClipboardIf(key)
     }
+
+    /** What an earlier sign-out left to do is of no use once this phone signs in again. */
+    private fun nbSignedInAgain() = notice.update { n -> n?.split("\n")?.filter { it != NB_LEFT }?.joinToString("\n")?.ifEmpty { null } }
 
     private val Setup.nbRoutes get() = routes.filter { it.nbExit != null }.map { it.id }.toSet()
 
@@ -840,24 +858,35 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     fun signOutNetbirdRefused() = setup.value.let { s -> s.refusesRemoving(s.nbRoutes, "NetBird") }
 
     /**
-     * Turns NetBird off, drops its exit routes (their apps follow the default) and forgets this device's NetBird key.
-     * The management server still lists the device until it is removed there. Refused while an exit route is a default.
+     * Turns NetBird off, drops its exit routes (their apps follow the default), forgets this device's NetBird key and
+     * removes the device from its server. Refused while an exit route is a default.
      */
     fun signOutNetbird(): app.unbraid.data.CarriesDefault? {
         val gone = { s: Setup -> s.nbRoutes }
         store.reserve(gone, "NetBird")?.let { return it }
+        NbSignIn.cancel()
+        val was = setup.value.home
         val saved = try {
-            store.update { s -> s.without(s.nbRoutes).copy(home = s.home.copy(netbird = false, nbManagementUrl = null, nbSetupKey = null, nbPrivateKey = null)) }
+            // The server stays chosen, as Tailscale's does: signing in again goes to the same one.
+            store.update { s -> s.without(s.nbRoutes).copy(home = s.home.withoutNetbird().copy(nbManagementUrl = s.home.nbManagementUrl)) }
         } finally { store.unreserve(gone) }
-        if (!saved) { notice.value = "Couldn't save the change to sign out of NetBird. Try again."; return null }
+        // Signed out though the save failed (the banner retries it): the rest goes on.
+        if (!saved && setup.value.home.netbirdReady) { notice.value = "Couldn't save the change to sign out of NetBird. Try again."; return null }
         store.dropNbMap()
-        warn("NetBird is off. Remove this phone from your NetBird dashboard if you don't use it there any more.")
+        viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) { netbirdLeft(was) }
         resetIfEmpty()
         return null
     }
 
+    /** Removes the signed-out device of [was] from its NetBird server; says so when it couldn't, unless no server ever took it. */
+    private fun netbirdLeft(was: Home) {
+        if (was.netbirdReady && runCatching { Libbox.netbirdSignOut(was.nbManagementUrl, was.nbPrivateKey) }.isFailure && !was.nbNew) warn(NB_LEFT)
+    }
+
     fun signOut() {
         val tailscale = setup.value.tailscale
+        val netbird = setup.value.home
+        NbSignIn.cancel()
         store.beginIdentityChange()
         viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) { store.finishIdentityChange {
             val loggedOut = stopVpn(tailscale)
@@ -870,6 +899,7 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
             form.clear(); formError.clear(); importDraft.clear()
             _signedIn.value = false
             tailscaleLeft(loggedOut)
+            netbirdLeft(netbird)
             // Released only now: a running tunnel would lose its key while still carrying traffic.
             releasePending()
             now.forEach { (p, blob) -> releaseNow(p, blob) }
@@ -1327,13 +1357,9 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     fun addNbExit(target: String, id: String, name: String): String? {
         if (nbLock(id) != null) return null
         draft?.let { d -> return draftNbExit(d, target, id, name) }
-        // The setup in use only: a saved profile's own NetBird route keeps its exit node until that profile is used. A
-        // NetBird route not in use that is edited itself changes alone.
-        val live = setup.value.activeRoutes.mapTo(HashSet()) { it.id }
-        val edited = setup.value.route(target)?.takeIf { it.nbExit != null && it.id !in live }
-        val scope = edited?.let { setOf(it.id) } ?: live
-        val old = setup.value.routes.firstOrNull { it.nbExit != null && it.id in scope }
-        store.edit { s -> s.copy(routes = s.routes.map { if (it.nbExit != null && it.id in scope) it.copy(nbExit = id, nbName = name) else it }) }
+        val replace = setup.value.nbReplacements(target, null)
+        val old = replace.firstOrNull()
+        if (old != null) store.edit { s -> s.copy(routes = s.routes.map { if (it in replace) it.copy(nbExit = id, nbName = name) else it }) }
         val t = setup.value.route(target)
         return when {
             t != null && t.nbExit == null -> addImported(target) { it.copy(nbExit = id, nbName = name) }
@@ -1345,15 +1371,14 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     /** [draftTsExit] for NetBird: a profile not in use gets its own route through [exit]; the live one stays as it is. */
     private fun draftNbExit(d: String, target: String, exit: String, name: String): String {
         val s = setup.value
-        val own = s.profiles.firstOrNull { it.name == d }?.own.orEmpty()
+        val replace = s.nbReplacements(target, d)
         val via = { id: String -> addImported(id) { it.copy(nbExit = exit, nbName = name) } }
         val id = s.route(target)?.id?.also { via(it) }
+            ?: replace.firstOrNull { it.nbExit == exit }?.id
+            ?: replace.firstOrNull()?.id?.let(::ownRoute)?.also { via(it) }
             ?: s.routes.firstOrNull { it.nbExit == exit }?.id
-            ?: s.routes.firstOrNull { it.nbExit != null && it.id in own }?.id?.let(::ownRoute)?.also { via(it) }
             ?: addImported(target) { it.copy(nbExit = exit, nbName = name) }
-        val now = setup.value
-        val mine = now.profiles.firstOrNull { it.name == d }?.own.orEmpty()
-        now.routes.filter { it.nbExit != null && it.nbExit != exit && it.id in mine && it.id != id }.forEach { via(ownRoute(it.id)) }
+        setup.value.nbReplacements(target, d).filter { it.nbExit != exit && it.id != id }.forEach { via(ownRoute(it.id)) }
         when {
             target.startsWith("app:") -> assign(target.removePrefix("app:"), id)
             target == "default" -> setDefault(id)
@@ -1377,12 +1402,12 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
         _signedIn.value = true
     }
 
-    /** [useTailscaleOnly] for NetBird, once [setNetbird] has saved its sign-in. */
-    fun useNetbirdOnly(url: String, key: String) {
-        val fresh = store.accounts.value.isEmpty() && setup.value.untouched // read first: the sign-in itself ends it
-        setNetbird(url, key)
-        if (!setup.value.home.netbirdReady) return
-        if (fresh) store.edit { it.copy(routes = emptyList(), defaultRoute = DIRECT) }
+    /** [useTailscaleOnly] for NetBird. */
+    fun useNetbirdOnly() {
+        store.edit { s ->
+            val on = s.copy(home = s.home.copy(netbird = true))
+            if (store.accounts.value.isEmpty() && s.untouched) on.copy(routes = emptyList(), defaultRoute = DIRECT) else on
+        }
         _signedIn.value = true
     }
 

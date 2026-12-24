@@ -538,11 +538,16 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
 
     fun LazyListScope.netbird(list: List<app.unbraid.vpn.NbStatus.ExitNode>, typed: String? = null) {
         if (!setup.home.netbirdReady) return
-        val used = setup.routes.firstOrNull { it.nbExit != null }
+        val used = setup.nbReplacements(target, draft)
         item(key = "nbLabel") { SectionLabel("NetBird exit node") }
         val note = listOfNotNull(
-            "Connect to see the exit nodes your NetBird network offers.".takeIf { nbNodes.isEmpty() },
-            "One exit node at a time. Choosing another replaces ${used?.name}.".takeIf { used != null },
+            when {
+                nbNodes.isNotEmpty() || query.isNotEmpty() -> null
+                !setup.netbird -> "In Settings → NetBird, turn on “Reach your NetBird network” and connect. Or type the exit node's network ID above."
+                vpn.nb?.running == true -> "Your NetBird network offers this phone no exit nodes."
+                else -> "Connect to see your NetBird exit nodes, or type a network ID above."
+            },
+            "One exit node at a time. Choosing another replaces ${used.joinToString { it.name }}.".takeIf { used.isNotEmpty() },
         ).joinToString(" ")
         if (note.isNotEmpty()) item(key = "nbNote") { Caption(note) }
         itemsIndexed(list, key = { _, n -> "nb:${n.id}" }) { i, n ->
@@ -609,12 +614,13 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
             val typed = query.takeIf { setup.tailscale && validNode(it) && vpn.tsExitNodes.none { n -> n.ip == it || n.name.equals(it, true) } }
             val nbHits = nbNodes.filter { hit(it.label) || hit(it.id) }
             // Network IDs may have spaces ("Exit Node (raspberrypi)"); the query is already trimmed.
-            val nbTyped = query.takeIf { setup.home.netbirdReady && it.isNotEmpty() && it.length <= 253 && it.none(Char::isISOControl) && nbNodes.none { n -> n.id == it } }
+            // Only while NetBird doesn't run: then its list may be old. A running one lists every exit node there is.
+            val nbTyped = query.takeIf { setup.home.netbirdReady && vpn.nb?.running != true && it.isNotEmpty() && it.length <= 253 && it.none(Char::isISOControl) && nbNodes.none { n -> n.id == it } }
             if (devices.isEmpty() && own.isEmpty() && proxy.isEmpty() && typed == null && nbHits.isEmpty() && nbTyped == null) item(key = "noMatches") { Text("No matches", style = Type.sub, color = Ink.dim, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) }
             proxies(proxy, add = false)
+            saved(own)
             if (devices.isNotEmpty() || typed != null) tailscale(devices, searching = true, typed = typed)
             if (nbHits.isNotEmpty() || nbTyped != null) netbird(nbHits, nbTyped)
-            saved(own)
             return
         }
         val favs = ownFavs.filter { hit(it.label) }
@@ -638,6 +644,7 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
     }
 
     Screen(
+        scrollHeader = shortScreen(),
         overline = if (route != null) "${route.code} route · location" else if (target == "default") "Default route" else "New route",
         title = route?.name ?: "Choose a location",
         sub = when {
@@ -758,7 +765,7 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
                         }
                         item { Gap(16.dp) }
                     }
-                    item { GroupRow(0, 1, "App settings", "DNS, local network, Tailscale, kill switch", onClick = { sheet = null; settings() }, trailing = { Chevron() }) }
+                    item { GroupRow(0, 1, "App settings", "DNS, local network, Tailscale, NetBird, kill switch", onClick = { sheet = null; settings() }, trailing = { Chevron() }) }
                 }
                 country != null && all != null -> countrySheet(ui, country, all, ownFavs, pick, serversOpen, { serversOpen = !serversOpen }, servers)
             }
@@ -830,7 +837,8 @@ private fun Tabs(labels: List<String>, selected: Int, tint: Color, onPick: (Int)
                     AnimatedVisibility(on, enter = fadeIn(motion.fastEffectsSpec()) + expandHorizontally(motion.fastSpatialSpec()), exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(motion.fastSpatialSpec())) {
                         Icon(Icons.check, null, Modifier.padding(end = 6.dp).size(18.dp), tint = color)
                     }
-                    Text(label, style = Type.sub, color = color)
+                    // One line, measured whole and set smaller where large text wouldn't fit beside the check.
+                    Text(label, style = wholeWords(label.replace(' ', '\u00a0'), Type.sub, w - 32.dp), color = color, maxLines = 1)
                 }
             }
         }

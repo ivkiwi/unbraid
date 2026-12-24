@@ -513,15 +513,18 @@ internal object Collector {
         val (setup, tags, servers) = engine
         uidPackages.clear() // a uid can change hands between batches
         val ids = HashMap<String, String>() // the recorded id of each exit, worked out once per batch (a replay lists hundreds)
-        val applied = Sites.applied(setup) // a rule the engine's setup leaves out takes no traffic
+        val applied = Sites.applied(setup, reported = suffix) // a rule the engine's setup leaves out takes no traffic
         val sites = applied.keys
         val open = { e: Ev ->
             // A connection to a website with a route of its own counts under that website, not under the app that opened it.
-            val byRule = !e.own && ruled(e.host, setup, suffix)
+            val rule = if (e.own) null else ruled(e.host, setup, suffix)
+            val byRule = rule != null
             val site = if (e.own) null else siteOf(e.host, sites, byRule)
             val app = if (e.own) Stats.ctx.packageName else site?.let { Stats.SITE + it } ?: appOf(e).also(Stats::noteApp).pkg
             val tested = if (e.own) SpeedTest.exitOn(e.tag, engineNo) else SpeedTest.nodeExitOn(e.tag, engineNo)
-            val exit = exitOf(e.tag, site?.let(applied::get) ?: setup.routeOf(app), tags, e.byAddress, byRule, tested)
+            // A network's rule may ask its server through the default route: that route carries the name, not the home.
+            val byDefault = rule?.via == DnsRules.VIA_EXIT
+            val exit = exitOf(e.tag, if (byDefault) setup.defaultRoute else site?.let(applied::get) ?: setup.routeOf(app), tags, e.byAddress, byRule && !byDefault, tested)
             Conn(app, ids.getOrPut(exit) { Stats.note(exit, setup) }, servers[exit]?.name, 0, 0)
         }
         val replayed = HashSet<String>()
@@ -604,8 +607,8 @@ internal object Collector {
     /** The app as the engine found it for this connection, and whether other apps share its uid; looked up afresh each batch. */
     private fun appOf(e: Ev) = Stats.resolveApp(e.pkg, e.uid, if (e.uid < 0) null else uidPackages.getOrPut(e.uid) { Stats.ctx.packageManager.getPackagesForUid(e.uid)?.toList().orEmpty() })
 
-    /** Whether [host] is a name one of your own DNS rules answers now ([reported]: the tailnet domain the engine runs with). */
-    internal fun ruled(host: String?, setup: Setup, reported: String? = null) = host != null && DnsRules.answer(host, setup, reported)?.placed == true
+    /** The DNS rule that answers [host] now, if any ([reported]: the tailnet domain the engine runs with). */
+    internal fun ruled(host: String?, setup: Setup, reported: String? = null) = host?.let { DnsRules.answer(it, setup, reported) }?.takeIf { it.placed }?.rule
 
     /** The website a connection to [host] counts under; none for a name a rule of yours answers ([ruled]): its tunnel, ahead of any website. */
     internal fun siteOf(host: String?, sites: Collection<String>, ruled: Boolean) = if (ruled) null else host?.let { Sites.match(it, sites) }
@@ -619,9 +622,9 @@ internal object Collector {
         if (tag == null || tag == "direct") return DIRECT
         // The home network over Tailscale shares its tunnel with a Tailscale exit: the rule that carried it tells them apart,
         // a home address or a name a rule of yours answers ([ruled]). The tag itself always says which tunnel. NetBird's
-        // networks share its endpoint with a NetBird exit the same way, by address only.
-        if (tag == "home-wg" || (byAddress || ruled) && tag == Compiler.TS_TAG || byAddress && tag == Compiler.NB_TAG) return Stats.HOME
+        // networks share its endpoint with a NetBird exit the same way.
         val mesh = tag == Compiler.TS_TAG || tag == Compiler.NB_TAG
+        if (tag == "home-wg" || (byAddress || ruled) && mesh) return Stats.HOME
         val candidates = tags.filterValues { it == tag }.keys
         if (candidates.isEmpty()) return if (mesh) Stats.HOME else tag.removePrefix("r-")
         return if (own in candidates) own else if (mesh) Stats.HOME else candidates.first()

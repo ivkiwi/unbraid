@@ -476,7 +476,9 @@ object SpeedTest {
                     // With the attempt check, so a cancel either comes first (nothing goes up) or takes them down again.
                     if (!synchronized(lock) { !stop() && Unbraid.store.update { it.copy(testing = up) }.let { true } }) return@Thread
                     val until = SystemClock.elapsedRealtime() + 30_000
-                    fun ready(id: String) = combinedRouteReady(id, setup.route(id)?.tsExit, UnbraidVpn.tags[id], UnbraidVpn.state.value.tsRouting)
+                    // NetBird's endpoint runs before NetBird is connected through it.
+                    fun ready(id: String) = combinedRouteReady(id, setup.route(id)?.tsExit, UnbraidVpn.tags[id], UnbraidVpn.state.value.tsRouting) &&
+                        setup.route(id)?.nbExit.let { exit -> exit == null || UnbraidVpn.state.value.nb?.let { nb -> nb.running && nb.exitNodes.any { it.id == exit && it.selected } } == true }
                     while (!stop() && up.any { !ready(it) } && SystemClock.elapsedRealtime() < until) Thread.sleep(250)
                     up.filter { !ready(it) }.forEach { e -> leg(e) { it.copy(error = "It didn't connect for the test.") } }
                 }

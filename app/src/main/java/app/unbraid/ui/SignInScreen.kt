@@ -75,7 +75,6 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
     val accounts by ui.accounts.collectAsStateWithLifecycle()
     val notice by ui.notice.collectAsStateWithLifecycle()
     val setup by ui.setup.collectAsStateWithLifecycle()
-    var netbird by remember { mutableStateOf(false) }
     val providers = Providers.all.filter { p ->
         val saved = accounts[p.id]
         saved == null || p is ProtonVpn && runCatching { p.account(saved).protonDirect == null }.getOrDefault(false)
@@ -91,7 +90,7 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
         if (onClose == null) {
             item { SectionLabel("Your own network") }
             val networks = listOf(
-                Other("NetBird", "Peers and exit nodes, cloud or self-hosted") { netbird = true },
+                Other("NetBird", "Peers and exit nodes, cloud or self-hosted") { ui.useNetbirdOnly() },
                 Other("Tailscale", "Tailnet and exit nodes, or Headscale") { ui.useTailscaleOnly() },
             )
             itemsIndexed(networks) { i, o -> GroupRow(i, networks.size, o.title, o.sub, onClick = o.go, leading = { Icon(Icons.hub, null, Modifier.size(24.dp), tint = Ink.accent) }, trailing = { Chevron() }) }
@@ -119,12 +118,12 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
             item {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 Row(
-                    Modifier.padding(start = Gutter, end = Gutter, top = 24.dp).fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp)).background(Ink.accentContainer)
-                        .clickable(role = Role.Button) { context.openUrl(PROVIDERS_URL) },
+                    Modifier.padding(start = Gutter, end = Gutter, top = 24.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(28.dp)).background(Ink.accentContainer)
+                        .clickable(role = Role.Button) { context.openUrl(PROVIDERS_URL) }.padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.search, null, Modifier.size(22.dp), tint = Ink.accent)
-                    Text("Need a VPN account?", style = Type.body, color = Ink.text)
+                    Text("Need a VPN account?", style = Type.body, color = Ink.text, modifier = Modifier.weight(1f, fill = false))
                     Icon(Icons.external, null, Modifier.size(18.dp), tint = Ink.dim)
                 }
             }
@@ -132,7 +131,6 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
         }
     }
     importer.Dialogs()
-    if (netbird) NetbirdDialog(setup.home, { netbird = false }) { url, key -> netbird = false; ui.useNetbirdOnly(url, key) }
 }
 
 @Composable
@@ -244,6 +242,7 @@ private fun Form(ui: Ui, provider: Provider, onClose: (() -> Unit)?, back: () ->
         title = if (direct == null) provider.name else "Add your WireGuard key",
         sub = if (direct == null) "Enter your details" else "Use an existing key from your Proton account.",
         navigation = { IconTap(Icons.back, "Back", back) },
+        scrollHeader = shortScreen(),
         // The Continue bar is laid out under the form, in the screen's own bottom slot: the room it takes — its height
         // at the text size in use, the keyboard and navigation bar under it — is kept clear of the form's last field.
         bottom = {

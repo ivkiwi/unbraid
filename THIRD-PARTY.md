@@ -9,6 +9,7 @@ app in `app/src/main/assets/notices.txt`. `tools/notices.sh` regenerates that fi
 | Component | Used for | Licence |
 |---|---|---|
 | [sing-box](https://github.com/SagerNet/sing-box) 1.14.7, with the patches in `tools/` | The VPN engine (libbox) | GPL-3.0-or-later |
+| [NetBird](https://github.com/netbirdio/netbird) 0.83.1, its client only, with the patches in `tools/` | The NetBird connection inside libbox | BSD-3-Clause |
 | [wireguard-go](https://github.com/sagernet/wireguard-go) (SagerNet fork) | WireGuard inside libbox | MIT, Copyright WireGuard LLC |
 | Go standard library and runtime | Part of libbox | BSD-3-Clause |
 | [sagernet/gomobile](https://github.com/sagernet/gomobile) | Java bindings for libbox | BSD-3-Clause |
@@ -16,6 +17,7 @@ app in `app/src/main/assets/notices.txt`. `tools/notices.sh` regenerates that fi
 | Go modules linked into libbox | Protocols, crypto and networking in sing-box | Each module's own licence, listed with its full text in `notices.txt` |
 | AndroidX, Jetpack Compose, Material 3, Material Symbols | User interface | Apache-2.0 |
 | Kotlin standard library, kotlinx.coroutines, kotlinx.serialization | Language runtime | Apache-2.0 |
+| [OkHttp](https://github.com/square/okhttp) 5.5.1 and [Okio](https://github.com/square/okio) | Mullvad's API connections | Apache-2.0; the Public Suffix List inside OkHttp is MPL-2.0 |
 | [ZXing](https://github.com/zxing/zxing) core 3.5.3 | Reads QR codes from a photo or picture at sign-in | Apache-2.0 |
 | ThreeTenBP | Date and time code inside the Kotlin standard library | BSD-3-Clause |
 | [lzokay](https://github.com/jackoalan/lzokay) | The LZO code in go-lzo derives from it | MIT |
