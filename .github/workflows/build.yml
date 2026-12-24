@@ -1,11 +1,13 @@
 name: build
 on:
   push:
+    branches: ["**"] # not the tags of the releases below
   workflow_dispatch:
 jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions: { contents: write } # the release
     env:
       NDK: "28.2.13676358"
     steps:
@@ -60,3 +62,14 @@ jobs:
             app/libs/libbox.aar.sha256
             app/src/main/assets/notices.txt
           retention-days: 30
+      # Every green build of a NetBird branch becomes a release, so the APK can be downloaded from the Releases page.
+      - name: Release
+        if: startsWith(github.ref, 'refs/heads/netbird-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/foss/release/app-foss-release.apk "unbraid-$version-netbird.apk"
+          gh release create "v$version-netbird.$GITHUB_RUN_NUMBER" "unbraid-$version-netbird.apk" \
+            --target "$GITHUB_SHA" --title "unbraid $version with NetBird (build $GITHUB_RUN_NUMBER)" \
+            --notes "unbraid $version with NetBird, built from $GITHUB_SHA."
