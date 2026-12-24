@@ -2285,7 +2285,7 @@ class CompilerTest {
         val parts = retiredRule["rules"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("box.lan", "fritz.box"), parts[0]["domain"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("true", parts[1].str("invert"))
-        assertEquals(listOf("nas.fritz.box"), parts[1]["domain"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("nas.fritz.box"), parts[1]["domain_suffix"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
     /** A website saved while a lookup answered elsewhere keeps refusing an address an app kept for it, rules or not. */
