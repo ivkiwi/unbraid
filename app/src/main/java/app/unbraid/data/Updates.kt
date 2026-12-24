@@ -31,7 +31,7 @@ data class UpdateState(
 
 object Updates {
     const val URL = "https://unbraid.app/version/android.json"
-    const val DOWNLOAD = "https://github.com/quiet-crafts/unbraid/releases/latest"
+    const val DOWNLOAD = "https://github.com/ivkiwi/unbraid/releases/latest" // the builds with NetBird; the author's are signed with another key
     /** The newest known release if it is newer than [installed], else null. */
     fun newer(s: UpdateState, installed: Int): Release? = s.latest?.takeIf { it.versionCode > installed }
     /** Whether the Routes card shows: a newer release that wasn't dismissed. */
