@@ -56,7 +56,7 @@ object NbSignIn {
                     val h = s.home
                     if ((h.nbManagementUrl ?: CLOUD) != url || h.nbPrivateKey != home.nbPrivateKey) return@update s
                     kept = true
-                    s.copy(home = h.copy(netbird = h.netbird || !h.netbirdReady, nbManagementUrl = url, nbPrivateKey = key, nbSetupKey = null, nbNew = false, nbSignInHost = null, nbRefused = false, nbBrowserSignIn = System.currentTimeMillis() / 1000))
+                    s.copy(home = h.copy(netbird = h.netbird || !h.netbirdReady, nbManagementUrl = url, nbPrivateKey = key, nbSetupKey = null, nbNew = false, nbSignInHost = null, nbSignInApp = null, nbRefused = false, nbBrowserSignIn = System.currentTimeMillis() / 1000))
                 }
                 if (running === run) { running = null; state.value = null }
             }
@@ -67,11 +67,16 @@ object NbSignIn {
     /** The page was opened: it isn't opened by itself again. */
     fun opened() { synchronized(this) { state.value = state.value?.copy(opened = true) } }
 
-    /** The user opens page [url]: until this sign-in ends, a browser on a NetBird exit that is gone reaches it outside that exit. */
+    /**
+     * The user opens page [url]: until this sign-in ends, a browser on a NetBird exit that is gone reaches it outside that exit,
+     * and everything else too when the user agreed to that for browser [app]: the page may send it on to Google or a company's own sign-in.
+     */
     @Synchronized
-    fun opening(url: String) { if (running != null) page(TsLogin.control(url.substringBefore('?').substringBefore('#'))?.host) }
+    fun opening(url: String, app: String?) { if (running != null) page(TsLogin.control(url.substringBefore('?').substringBefore('#'))?.host, app) }
 
-    private fun page(host: String?) { if (Unbraid.store.setup.value.home.nbSignInHost != host) Unbraid.store.update { it.copy(home = it.home.copy(nbSignInHost = host)) } }
+    private fun page(host: String?, app: String? = null) {
+        if (Unbraid.store.setup.value.home.nbSignIn != host to app) Unbraid.store.update { it.copy(home = it.home.copy(nbSignInHost = host, nbSignInApp = app)) }
+    }
 
     @Synchronized
     fun cancel() { running?.cancel(); running = null; state.value = null; page(null) }

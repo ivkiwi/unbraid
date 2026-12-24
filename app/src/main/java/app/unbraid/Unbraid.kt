@@ -52,8 +52,6 @@ class Unbraid : Application() {
     override fun onCreate() {
         super.onCreate()
         store = Store(this)
-        // A NetBird sign-in ends with the process: its page follows its app's route again.
-        if (store.setup.value.home.nbSignInHost != null) store.update { it.copy(home = it.home.copy(nbSignInHost = null)) }
         store.onTaildropFence = { purge -> app.unbraid.vpn.UnbraidVpn.taildropFenced(purge) } // every revocation reaches the engine gate at once
         // Both end incoming connections at once, whatever changed; what may be let in again is judged afterwards.
         store.onInboundFence = { app.unbraid.vpn.UnbraidVpn.closeInbound() }

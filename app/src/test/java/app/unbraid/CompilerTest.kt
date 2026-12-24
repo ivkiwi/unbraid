@@ -886,9 +886,9 @@ class CompilerTest {
     /** An app on a NetBird exit reaches NetBird's sign-in page outside it: the exit is gone once the server wants a new sign-in. */
     @Test fun netbirdsSignInPageSkipsItsOwnExit() {
         val traffic = app.unbraid.data.RestoreTraffic
-        fun exit(url: String, pkg: String?, name: String, page: String? = null, blocked: Set<String> = emptySet()): String? {
+        fun exit(url: String, pkg: String?, name: String, page: String? = null, blocked: Set<String> = emptySet(), browser: String? = null): String? {
             val s = example.copy(defaultRoute = "nbx", routes = example.routes + Route("nbx", nbExit = "exit-home"), apps = mapOf("com.a" to "us", "com.n" to "nbx"),
-                home = example.home.copy(nbManagementUrl = url, nbPrivateKey = key, nbSignInHost = page))
+                home = example.home.copy(nbManagementUrl = url, nbPrivateKey = key, nbSignInHost = page, nbSignInApp = browser))
             return traffic.connect(app.unbraid.data.RestoreTraffic.Config(Compiler.compile(Compiler.Input(s, links(s) - blocked, "app.unbraid", false, "/tmp/ts", "/tmp/cache.db", blocked = blocked)), s), setOfNotNull(pkg), name)?.exit
         }
         for (pkg in listOf("com.default", "com.n")) {
@@ -906,6 +906,13 @@ class CompilerTest {
             assertEquals("direct", exit("https://nb.example.net:8443", pkg, "sso.example.com", page = "sso.example.com", blocked = setOf("nbx")))
             assertNotEquals("direct", exit("https://nb.example.net:8443", pkg, "example.net", page = "sso.example.com", blocked = setOf("nbx")))
             assertNotEquals("direct", exit("https://nb.example.net:8443", pkg, "sso.example.com", blocked = setOf("nbx")))
+        }
+        // A browser the user let out reaches whatever the page sends it on to, and only that browser does; one on another exit keeps it.
+        for (blocked in listOf(emptySet(), setOf("nbx"))) {
+            for (pkg in listOf("com.default", "com.n")) assertEquals("direct", exit("https://api.netbird.io", pkg, "accounts.google.com", page = "login.netbird.io", blocked = blocked, browser = pkg))
+            assertNotEquals("direct", exit("https://api.netbird.io", "com.default", "accounts.google.com", page = "login.netbird.io", blocked = blocked, browser = "com.n"))
+            assertNotEquals("direct", exit("https://api.netbird.io", null, "accounts.google.com", page = "login.netbird.io", blocked = blocked, browser = "com.default"))
+            assertEquals("r-us", exit("https://api.netbird.io", "com.a", "accounts.google.com", page = "login.netbird.io", blocked = blocked, browser = "com.a"))
         }
         // One Android can't name the app of may be com.a's, on another route: never let out by the page's rule.
         assertNotEquals("direct", exit("https://nb.example.net:8443", null, "sso.example.com", page = "sso.example.com", blocked = setOf("nbx")))

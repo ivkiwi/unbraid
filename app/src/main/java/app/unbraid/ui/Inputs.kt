@@ -33,9 +33,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.unbraid.APP
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import app.unbraid.vpn.TsLogin
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,7 +133,23 @@ private fun app.unbraid.data.Route.onLan() = (listOfNotNull(wg?.endpoint?.substr
 /** Android's strict Private DNS host, if set: Android then does its own DNS and skips Unbraid's per-app resolvers. */
 fun Context.privateDnsHost(): String? = getSystemService(android.net.ConnectivityManager::class.java).run { getLinkProperties(activeNetwork)?.privateDnsServerName }
 
-fun Context.openUrl(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
+fun Context.openUrl(url: String, app: String? = null) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(app)) } }
+
+/**
+ * The default browser, when it goes through a NetBird exit node that carries nothing now; null when it doesn't, when none is
+ * the default (Android asks which one), or when another app has its Android user id and would be let out with it.
+ */
+private fun Context.cutOffBrowser(): String? {
+    val vpn = app.unbraid.vpn.UnbraidVpn.state.value
+    if (vpn.phase != app.unbraid.vpn.VpnState.Phase.On || vpn.nb?.running == true) return null
+    // No host: an app that only opens its own sites' links isn't a browser. Android's own chooser isn't in the list.
+    val any = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+    val browser = packageManager.resolveActivity(any, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        ?.takeIf { b -> packageManager.queryIntentActivities(any, android.content.pm.PackageManager.MATCH_ALL).any { it.activityInfo.packageName == b.packageName } }
+        ?.takeIf { packageManager.getPackagesForUid(it.applicationInfo.uid)?.size == 1 }?.packageName
+    val setup = app.unbraid.Unbraid.store.setup.value
+    return browser?.takeIf { setup.route(setup.routeOf(it))?.nbExit != null }
+}
 
 /**
  * Opens a Tailscale sign-in link from the control server ([TsLogin]): its own host opens straight away, another web
@@ -140,7 +160,24 @@ fun rememberTsLogin(controlUrl: String?, netbird: Boolean = false): (String) -> 
     val context = LocalContext.current
     var pending by remember { mutableStateOf<TsLogin.Result?>(null) }
     var refused by remember { mutableStateOf(false) }
-    val open = { url: String -> if (netbird) app.unbraid.vpn.NbSignIn.opening(url); context.openUrl(url) }
+    var cutOff by remember { mutableStateOf<Pair<String, String>?>(null) } // the link and its browser
+    val scope = rememberCoroutineScope()
+    val go = { url: String, browser: String? ->
+        if (netbird) app.unbraid.vpn.NbSignIn.opening(url, browser)
+        if (browser == null) context.openUrl(url) else scope.launch {
+            // Once the engine lets it out: before that its first page would be refused.
+            val now = app.unbraid.Unbraid.store.setup.value.hashCode()
+            withTimeoutOrNull(10_000) { app.unbraid.vpn.UnbraidVpn.state.first { it.applied == now || it.refused == now } }
+            // Not for a sign-in cancelled meanwhile, nor when the engine refused the change (Routes says so).
+            if (app.unbraid.Unbraid.store.setup.value.home.nbSignInApp == browser && app.unbraid.vpn.UnbraidVpn.state.value.refused != now) context.openUrl(url, browser)
+        }
+    }
+    val open = { url: String -> (if (netbird) context.cutOffBrowser() else null)?.let { cutOff = url to it } ?: go(url, null) }
+    cutOff?.let { (url, browser) ->
+        Prompt("Let your browser connect directly?", "Open", { cutOff = null; go(url, browser) }, { cutOff = null }) {
+            Text("It goes through your NetBird exit node, which doesn't work until you sign in. Until then, this browser uses your normal connection and your own IP address, except for websites and local names with a rule of their own.")
+        }
+    }
     pending?.let { r ->
         Prompt("Open this sign-in link?", "Open", { pending = null; r.url?.let(open) }, { pending = null }) {
             Text("Your ${if (netbird) "NetBird" else "control"} server sent a sign-in link to ${r.destination}. Open it only if you trust that address.")

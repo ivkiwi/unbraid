@@ -1247,7 +1247,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
             store.refreshWaiting(System.currentTimeMillis(), ::installation)
             val restored = FakePool.restoreInput(lastInput ?: error("nothing ran"), block, spent, newProbe(),
                 if (move) null else store.setup.value.home.tsSuffixAllowed, if (move) null else store.tsSuffix, isLockdownEnabled, tsLoginPending, move, ::verifiedSetup, socksEndpoints(),
-                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value), store.setup.value.home.nbSignInHost) { blockedKin(it) }
+                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value), store.setup.value.home.nbSignIn) { blockedKin(it) }
             // Local-name rules as saved now: one new or changed since never answers the old way, its names are refused.
             val disguised = FakePool.blockedPlain(restored, store.setup.value)
             val consent = FakePool.blockedProton(disguised, links, appliedAccounts, store.accounts.value)
@@ -1506,8 +1506,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // refused edit would keep them out until it is undone.
         val outcome = FakePool.afterFailure(restarted || LinkPicker.plainRoutes(store.setup.value, lastInput?.setup, lastInput?.links.orEmpty()).isNotEmpty() ||
             lastInput?.let { FakePool.unruled(it, store.setup.value) || FakePool.blockedProton(it, links, appliedAccounts, store.accounts.value) !== it } == true || staleNb() || movedNb() ||
-            // Nor one that still lets apps out to a sign-in page closed since.
-            lastInput?.setup?.home?.nbSignInHost.let { it != null && it != store.setup.value.home.nbSignInHost },
+            // Nor one that still lets apps out to a sign-in page, or a browser, of a sign-in that ended or changed since.
+            lastInput?.setup?.home?.let { it.nbSignInHost != null && it.nbSignIn != store.setup.value.home.nbSignIn } == true,
             { ranRestores == store.restoreGeneration }) { restoreLastGood(srv) }
         restarting = false
         if (outcome == FakePool.Outcome.Superseded || ranRestores != store.restoreGeneration) lose(RESTORE_REFUSED)

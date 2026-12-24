@@ -79,18 +79,18 @@ object FakePool {
      * what ran never turns either back on.
      * Either way never as a NetBird account signed out of or replaced since ([nbAccount], the saved one): NetBird is
      * left out and its routes wait, as they would on a reload. [nbMap]: the networks and names that account reports now.
-     * [nbSignInHost]: the sign-in page open now; one closed since is no way around the exit any more.
+     * [nbSignIn]: the sign-in page open now and its browser; one closed since is no way around the exit any more.
      */
     fun restoreInput(last: Compiler.Input, block: Int?, spent: Int?, probe: Pair<Int, String>, tsSuffixAllowed: String?, tsSuffix: String?,
                      lockdown: Boolean, tsLoginPending: Boolean, move: Boolean, verify: (Setup) -> Setup = { it }, socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
                      taildrop: app.unbraid.data.TaildropSnapshot = app.unbraid.data.TaildropSnapshot(false, 0), inbound: Compiler.Inbound? = null,
                      nbAccount: String? = last.setup.home.nbAccount, nbMap: Pair<List<String>, List<String>> = last.nbNetworks to last.nbNames,
-                     nbSignInHost: String? = last.setup.home.nbSignInHost, kin: (Setup) -> Set<String>): Compiler.Input {
+                     nbSignIn: Pair<String?, String?> = last.setup.home.nbSignIn, kin: (Setup) -> Set<String>): Compiler.Input {
         val checked = verify(last.setup)
         val sameNb = nbAccount == last.setup.home.nbAccount
         val nbGone = if (sameNb) emptySet() else last.setup.routes.filter { it.nbExit != null }.mapTo(HashSet()) { it.id }
         val home = (if (move) checked.home else checked.home.copy(tsSuffixAllowed = tsSuffixAllowed))
-            .let { if (sameNb) it else it.withoutNetbird() }.let { h -> h.copy(nbSignInHost = h.nbSignInHost?.takeIf { it == nbSignInHost }) }
+            .let { if (sameNb) it else it.withoutNetbird() }.let { if (it.nbSignIn == nbSignIn) it else it.copy(nbSignInHost = null, nbSignInApp = null) }
         val setup = checked.copy(home = home)
         val blockNetwork = if (move) last.lockdown || lockdown && last.socksBridges.isNotEmpty() else lockdown
         return Compiler.Input(setup, last.links - nbGone, last.selfPackage, blockNetwork, last.tsDir, last.cacheFile, if (move) last.tsSuffix else tsSuffix, probe,

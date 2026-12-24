@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.unbraid.BuildConfig
 import app.unbraid.Unbraid
+import app.unbraid.data.DnsRules
 import app.unbraid.data.AppIdentity
 import app.unbraid.data.InstallState
 import app.unbraid.data.resolveWaiting
@@ -460,7 +461,7 @@ class BackupFlow(private val ui: Ui) {
         .map { Providers.get(it)?.name ?: it }
         .plus(listOfNotNull("Tailscale".takeIf { s.routes.any { it.tsExit != null } && !Unbraid.store.tsStored }))
         // A name rule through NetBird needs it as much as an exit route.
-        .plus(listOfNotNull("NetBird".takeIf { (s.routes.any { it.nbExit != null } || s.prefs.dnsRules.any { it.via == app.unbraid.data.DnsRules.VIA_NB }) && !Unbraid.store.setup.value.home.netbirdReady }))
+        .plus(listOfNotNull("NetBird".takeIf { (s.routes.any { it.nbExit != null } || s.prefs.dnsRules.any { it.via == DnsRules.VIA_NB }) && !Unbraid.store.setup.value.home.netbirdReady }))
         .takeIf { it.isNotEmpty() }?.joinToString(", ")
 
     private fun finish(success: Boolean, text: String) { pass = ""; pass2 = ""; file = null; sealed = null; opened(null); ok = success; message = text; step = "done" }

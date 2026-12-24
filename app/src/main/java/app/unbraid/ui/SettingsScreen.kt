@@ -831,7 +831,7 @@ fun SettingsScreen(ui: Ui, addProvider: () -> Unit, tour: () -> Unit, connect: (
                 ) + when {
                     wait != null -> listOf(
                         if (wait.page == null) Item("Getting the sign-in page…", nbServerName(home.nbManagementUrl), icon = Icons.vpnKey)
-                        else Item("Waiting for your browser", (if (wait.code.isEmpty()) "" else "The page must show ${wait.code}. ") + "Tap to open it again", { nbLogin(wait.page) }, cta = true, icon = Icons.vpnKey) { Icon(Icons.external, null, Modifier.size(20.dp), tint = Ink.dim) },
+                        else Item("Waiting for your browser", (if (wait.code.isEmpty()) "" else "The page must show ${wait.code}. ") + (if (home.nbSignInApp == null) "" else "This browser connects directly until then. ") + "Tap to open it again", { nbLogin(wait.page) }, cta = true, icon = Icons.vpnKey) { Icon(Icons.external, null, Modifier.size(20.dp), tint = Ink.dim) },
                         Item("Cancel sign-in", null, { NbSignIn.cancel() }),
                     )
                     // Its server no longer takes this phone, or never did (a wrong key): the same phone signs in there again.

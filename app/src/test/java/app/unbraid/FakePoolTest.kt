@@ -485,9 +485,9 @@ class FakePoolTest {
 
     /** A sign-in page closed since is no way around the exit after a restore; one still open stays. */
     @Test fun aRestoreForgetsAClosedSignInPage() {
-        val open = input(3, s = setup.copy(home = setup.home.copy(nbSignInHost = "sso.example.com")))
-        for (now in listOf("sso.example.com", null))
-            assertEquals(now, FakePool.restoreInput(open, null, 3, 2 to "new", null, null, false, false, false, nbSignInHost = now) { emptySet() }.setup.home.nbSignInHost)
+        val open = input(3, s = setup.copy(home = setup.home.copy(nbSignInHost = "sso.example.com", nbSignInApp = "com.browser")))
+        for ((now, kept) in listOf(open.setup.home.nbSignIn to open.setup.home.nbSignIn, (null to null) to (null to null), ("sso.example.com" to "com.other") to (null to null)))
+            assertEquals(kept, FakePool.restoreInput(open, null, 3, 2 to "new", null, null, false, false, false, nbSignIn = now) { emptySet() }.setup.home.nbSignIn)
     }
 
     /** A restore or a move never brings back a NetBird account signed out of or replaced since: NetBird is left out, its routes wait. */
@@ -742,7 +742,7 @@ class FakePoolTest {
         assertTrue(vpn.contains("FakePool.spend(input.fakeBlock, lastBlock, filesDir) { store.fakeBlock = it }"))
         assertTrue(vpn.contains("FakePool.restart(gone, lastBlock, filesDir, prepare = { spent ->"))
         assertTrue(vpn.contains("FakePool.restoreInput(lastInput ?: error(\"nothing ran\"), block, spent, "))
-        assertTrue(vpn.contains("tsLoginPending, move, ::verifiedSetup, socksEndpoints(),\n                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value), store.setup.value.home.nbSignInHost) { blockedKin(it) }"))
+        assertTrue(vpn.contains("tsLoginPending, move, ::verifiedSetup, socksEndpoints(),\n                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value), store.setup.value.home.nbSignIn) { blockedKin(it) }"))
         // Nor does a refused edit keep NetBird networks reported since out of the engine that stays.
         assertTrue(vpn.contains("!== it } == true || staleNb() || movedNb() ||"))
         // A NetBird account gone since is applied at once, not once another route's provider answers.

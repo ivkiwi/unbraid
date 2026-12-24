@@ -876,6 +876,8 @@ object Compiler {
                             add(obj(*names, "outbound" to tag(id)))
                         }
                     }
+                    // The browser the user let out directly while NetBird's sign-in page is open: that page may send it on to any host.
+                    s.home.nbSignInApp?.takeIf { s.route(s.routeOf(it))?.nbExit != null }?.let { add(obj("package_name" to arr(it), "outbound" to "direct")) }
                     for ((id, p) in perApp) {
                         if (id in refused) {
                             signIn(id).forEach { add(obj("package_name" to p, it, "outbound" to "direct")) }
