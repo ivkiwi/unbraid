@@ -575,7 +575,7 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                if (empty) "No servers yet. Add a WireGuard, OpenVPN or Shadowsocks server, or turn on Tailscale, in Settings."
+                if (empty) "No servers yet. Add a WireGuard, OpenVPN or Shadowsocks server, or turn on Tailscale or NetBird, in Settings."
                 else "Add or manage servers in Settings.",
                 style = Type.caption, color = Ink.dim, modifier = Modifier.weight(1f),
             )

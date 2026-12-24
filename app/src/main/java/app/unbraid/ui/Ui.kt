@@ -1377,6 +1377,15 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
         _signedIn.value = true
     }
 
+    /** [useTailscaleOnly] for NetBird, once [setNetbird] has saved its sign-in. */
+    fun useNetbirdOnly(url: String, key: String) {
+        val fresh = store.accounts.value.isEmpty() && setup.value.untouched // read first: the sign-in itself ends it
+        setNetbird(url, key)
+        if (!setup.value.home.netbirdReady) return
+        if (fresh) store.edit { it.copy(routes = emptyList(), defaultRoute = DIRECT) }
+        _signedIn.value = true
+    }
+
     /** Renames one of the user's own servers (WireGuard, OpenVPN, Shadowsocks, Tailscale exit); a saved one everywhere. */
     fun renameRoute(id: String, name: String) {
         setup.value.route(id)?.own?.let { renameServer(it, name); return }

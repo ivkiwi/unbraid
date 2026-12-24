@@ -833,7 +833,7 @@ fun SettingsScreen(ui: Ui, addProvider: () -> Unit, tour: () -> Unit, connect: (
                         },
                     ))
                     wgError?.let { e -> item { Text(e, style = Type.caption, color = Ink.bad, modifier = Modifier.padding(start = 24.dp, end = Gutter, top = 8.dp)) } }
-                    caption("Reach home from anywhere through Tailscale, or a WireGuard tunnel to your router (e.g. a FRITZ!Box).")
+                    caption("Reach home from anywhere through Tailscale, NetBird, or a WireGuard tunnel to your router (e.g. a FRITZ!Box).")
                     advanced(advOpen, { advOpen = !advOpen }, "Home subnets through Tailscale: ${home.subnets.joinToString(", ").ifEmpty { "none" }}", listOf(
                         Item("Home subnets through Tailscale", home.subnets.joinToString(", ").ifEmpty { "None" } + " · a WireGuard tunnel uses its own config's ranges", { dialog = "subnets" }, icon = Icons.router) { Chevron() },
                     ))
@@ -1103,19 +1103,7 @@ fun SettingsScreen(ui: Ui, addProvider: () -> Unit, tour: () -> Unit, connect: (
         "nbout" -> Prompt("Sign out of NetBird?", "Sign out", { dialog = null; ui.signOutNetbird()?.let { ui.notice.value = it.text } }, { dialog = null }, danger = true) {
             Text("NetBird exit routes are removed. Their apps follow the default route. Remove this phone in your NetBird dashboard too.", style = Type.sub)
         }
-        "nbserver" -> if (!tsKeyOpened) LaunchedEffect(Unit) { dialog = null } else {
-            var url by rememberSaveable { mutableStateOf(home.nbManagementUrl ?: "https://api.netbird.io") }
-            var key by remember { mutableStateOf("") }
-            val urlOk = httpsUrl.matches(url.trim())
-            // A saved key can stay; a new server needs one, as it signs the phone in as a new device.
-            val keep = home.nbSetupKey?.takeIf { url.trim() == home.nbManagementUrl }
-            Prompt("NetBird", "Save", { dialog = null; ui.setNetbird(url.trim(), key.trim().ifEmpty { keep!! }) }, { dialog = null }, enabled = urlOk && (key.isNotBlank() || keep != null), secure = true) {
-                Text("Your NetBird management server (NetBird's own is https://api.netbird.io) and a setup key from its dashboard. Another server signs this phone in as a new device.", style = Type.sub)
-                DialogField(url, { url = it }, "Management server", "https://netbird.example.com")
-                DialogField(key, { key = it }, if (keep != null) "Setup key (empty keeps the saved one)" else "Setup key", "From Setup Keys in the dashboard", secret = true)
-                if (!urlOk) Text("Use a full https:// address", style = Type.caption, color = Ink.bad)
-            }
-        }
+        "nbserver" -> if (!tsKeyOpened) LaunchedEffect(Unit) { dialog = null } else NetbirdDialog(home, { dialog = null }) { url, key -> dialog = null; ui.setNetbird(url, key) }
         "subnets" -> HomeSubnetsDialog(home.subnets, ui, { dialog = null })
         "statsConsent" -> StatsConsent({ dialog = null }) { dialog = null; ui.setStats(true) }
         "statsDelete" -> Prompt("Delete statistics?", "Delete statistics", { dialog = null; ui.deleteStats() }, { dialog = null }, danger = true) {
@@ -1285,6 +1273,22 @@ internal fun Tonal(text: String, icon: ImageVector, onClick: () -> Unit) = Row(
 /** A radio mark for a single-choice row (the row itself is the target). */
 @Composable
 private fun Radio(on: Boolean) = Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).border(if (on) 7.dp else 2.dp, if (on) Ink.accent else Ink.dim, RoundedCornerShape(12.dp)))
+
+/** NetBird's management server and setup key, for a first sign-in or another server or key. */
+@Composable
+internal fun NetbirdDialog(home: app.unbraid.data.Home, dismiss: () -> Unit, save: (url: String, key: String) -> Unit) {
+    var url by rememberSaveable { mutableStateOf(home.nbManagementUrl ?: "https://api.netbird.io") }
+    var key by remember { mutableStateOf("") }
+    val urlOk = httpsUrl.matches(url.trim())
+    // A saved key can stay; a new server needs one, as it signs the phone in as a new device.
+    val keep = home.nbSetupKey?.takeIf { url.trim() == home.nbManagementUrl }
+    Prompt("NetBird", "Save", { save(url.trim(), key.trim().ifEmpty { keep!! }) }, dismiss, enabled = urlOk && (key.isNotBlank() || keep != null), secure = true) {
+        Text("Your NetBird management server (NetBird's own is https://api.netbird.io) and a setup key from its dashboard. Another server signs this phone in as a new device.", style = Type.sub)
+        DialogField(url, { url = it }, "Management server", "https://netbird.example.com", uri = true)
+        DialogField(key, { key = it }, if (keep != null) "Setup key (empty keeps the saved one)" else "Setup key", "From Setup Keys in the dashboard", secret = true)
+        if (!urlOk) Text("Use a full https:// address", style = Type.caption, color = Ink.bad)
+    }
+}
 
 @Composable
 private fun HomeSubnetsDialog(current: List<String>, ui: Ui, onDismiss: () -> Unit) {

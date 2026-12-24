@@ -213,7 +213,7 @@ fun inkFieldColors() = OutlinedTextFieldDefaults.colors(
 
 /** Dialog text field. Secret fields are masked, with a show/hide eye. */
 @Composable
-fun DialogField(value: String, onChange: (String) -> Unit, label: String, placeholder: String = "", secret: Boolean = false, singleLine: Boolean = true) {
+fun DialogField(value: String, onChange: (String) -> Unit, label: String, placeholder: String = "", secret: Boolean = false, singleLine: Boolean = true, uri: Boolean = false) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value, onChange, Modifier.fillMaxWidth(), singleLine = singleLine, label = { Text(label, style = Type.caption) },
@@ -223,7 +223,7 @@ fun DialogField(value: String, onChange: (String) -> Unit, label: String, placeh
         trailingIcon = if (secret) {
             { IconTap(if (visible) Icons.eyeOff else Icons.eye, if (visible) "Hide $label" else "Show $label", { visible = !visible }, size = 48.dp, tint = Ink.dim) }
         } else null,
-        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else if (uri) KeyboardType.Uri else KeyboardType.Text, autoCorrectEnabled = false),
         colors = inkFieldColors(),
     )
 }

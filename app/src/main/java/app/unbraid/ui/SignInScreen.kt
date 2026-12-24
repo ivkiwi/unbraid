@@ -75,6 +75,7 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
     val accounts by ui.accounts.collectAsStateWithLifecycle()
     val notice by ui.notice.collectAsStateWithLifecycle()
     val setup by ui.setup.collectAsStateWithLifecycle()
+    var netbird by remember { mutableStateOf(false) }
     val providers = Providers.all.filter { p ->
         val saved = accounts[p.id]
         saved == null || p is ProtonVpn && runCatching { p.account(saved).protonDirect == null }.getOrDefault(false)
@@ -97,6 +98,7 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
             Other("Shadowsocks link", "Paste an ss:// access key") { importer.shadowsocks() },
             Other("Proxy server", "SOCKS5, from a proxy app on this phone") { proxy?.invoke() }.takeIf { proxy != null && setup.allowsLocalProxy(importFor) },
             Other("Tailscale only", "No VPN provider, just your tailnet") { ui.useTailscaleOnly() }.takeIf { onClose == null },
+            Other("NetBird only", "No VPN provider, just your NetBird network") { netbird = true }.takeIf { onClose == null },
             Other("Restore a backup", "A file saved with Back up settings") { ui.backup.startRestore() }.takeIf { onClose == null },
         )
         itemsIndexed(other) { i, o -> GroupRow(i, other.size, o.title, o.sub, onClick = o.go, trailing = { Chevron() }) }
@@ -123,6 +125,7 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
         }
     }
     importer.Dialogs()
+    if (netbird) NetbirdDialog(setup.home, { netbird = false }) { url, key -> netbird = false; ui.useNetbirdOnly(url, key) }
 }
 
 @Composable
