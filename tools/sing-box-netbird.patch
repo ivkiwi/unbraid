@@ -397,10 +397,10 @@ index 0000000..4a1deb7
 +}
 diff --git a/protocol/netbird/endpoint.go b/protocol/netbird/endpoint.go
 new file mode 100644
-index 0000000..ab25927
+index 0000000..5c45d8d
 --- /dev/null
 +++ b/protocol/netbird/endpoint.go
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,456 @@
 +// Package netbird runs NetBird's embeddable client (userspace network stack) as a sing-box endpoint: connections
 +// sent to it go to NetBird peers, their routed networks, or the selected exit node.
 +package netbird
@@ -425,6 +425,7 @@ index 0000000..ab25927
 +	C "github.com/sagernet/sing-box/constant"
 +	"github.com/sagernet/sing-box/log"
 +	"github.com/sagernet/sing-box/option"
++	tun "github.com/sagernet/sing-tun"
 +	"github.com/sagernet/sing/common/bufio"
 +	E "github.com/sagernet/sing/common/exceptions"
 +	"github.com/sagernet/sing/common/logger"
@@ -474,6 +475,8 @@ index 0000000..ab25927
 +	dnsToken   any
 +	// heard is when each peer was last heard from: NetBird forgets it as the peer disconnects.
 +	heard map[string]int64
++	// Where answers to apps' pings go ([WritePackets]).
++	returnPaths []tun.Return
 +}
 +
 +func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.NetbirdEndpointOptions) (adapter.Endpoint, error) {
@@ -486,7 +489,7 @@ index 0000000..ab25927
 +		return nil, E.New("missing private_key")
 +	}
 +	return &Endpoint{
-+		Adapter:   endpoint.NewAdapter(C.TypeNetbird, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil),
++		Adapter:   endpoint.NewAdapter(C.TypeNetbird, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, nil),
 +		ctx:       ctx,
 +		logger:    logger,
 +		dnsRouter: service.FromContext[adapter.DNSRouter](ctx),
@@ -853,6 +856,241 @@ index 0000000..ab25927
 +		b.WriteString("\n")
 +	}
 +	return b.String(), nil
++}
+diff --git a/protocol/netbird/ping.go b/protocol/netbird/ping.go
+new file mode 100644
+index 0000000..5b803c6
+--- /dev/null
++++ b/protocol/netbird/ping.go
+@@ -0,0 +1,127 @@
++package netbird
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"slices"
++
++	"github.com/sagernet/sing-box/adapter"
++	C "github.com/sagernet/sing-box/constant"
++	tun "github.com/sagernet/sing-tun"
++	"github.com/sagernet/sing-tun/gtcpip/checksum"
++	"github.com/sagernet/sing-tun/gtcpip/header"
++	E "github.com/sagernet/sing/common/exceptions"
++	N "github.com/sagernet/sing/common/network"
++)
++
++// Apps' pings go to the device they name, and only its own answer comes back: for an endpoint that doesn't take them
++// the engine answers itself, also for a device that is off or doesn't exist. TCP and UDP stay connections.
++var _ adapter.FlowOutbound = (*Endpoint)(nil)
++
++func (e *Endpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
++	switch {
++	case network != N.NetworkICMP:
++		return adapter.PreMatchContinue
++	case destination.IsValid() && !destination.Is4(): // IPv4 only, as UDP
++		return adapter.PreMatchReject
++	default: // a name's address isn't known yet: the router asks again with it
++		return adapter.PreMatchFlow
++	}
++}
++
++// PortAddresses is the sender the engine puts into a ping, to know the answer by. Never sent, but Direct has the unspecified
++// one: sharing it, an answer to its ping could end up with the app that pinged through NetBird.
++func (e *Endpoint) PortAddresses() (netip.Addr, netip.Addr) {
++	return netip.AddrFrom4([4]byte{127, 0, 0, 1}), netip.Addr{}
++}
++
++func (e *Endpoint) PortMTU() uint32 { return 0 }
++
++func (e *Endpoint) AttachReturn(returnPath tun.Return) error {
++	e.access.Lock()
++	defer e.access.Unlock()
++	if !slices.Contains(e.returnPaths, returnPath) {
++		e.returnPaths = append(slices.Clip(e.returnPaths), returnPath)
++	}
++	return nil
++}
++
++func (e *Endpoint) DetachReturn(returnPath tun.Return) error {
++	e.access.Lock()
++	defer e.access.Unlock()
++	e.returnPaths = slices.DeleteFunc(slices.Clone(e.returnPaths), func(r tun.Return) bool { return r == returnPath })
++	return nil
++}
++
++func (e *Endpoint) WritePackets(packets [][]byte) error {
++	client, err := e.ready()
++	if err != nil {
++		return err
++	}
++	for _, p := range packets {
++		h := header.IPv4(p)
++		if !h.IsValid(len(p)) || h.TransportProtocol() != header.ICMPv4ProtocolNumber || h.PayloadLength() < header.ICMPv4MinimumSize ||
++			header.ICMPv4(h.Payload()).Type() != header.ICMPv4Echo {
++			continue
++		}
++		if err := e.check(h.DestinationAddr(), client.Routable); err != nil {
++			return err
++		}
++		packet := slices.Clone(p) // answered later: the caller reuses its own
++		go func() {
++			ctx, cancel := context.WithTimeout(e.ctx, C.ICMPTimeout)
++			defer cancel()
++			if reply, err := echo(ctx, client.DialContext, packet); err == nil {
++				e.returnPacket(reply)
++			}
++		}()
++	}
++	return nil
++}
++
++func (e *Endpoint) returnPacket(packet []byte) {
++	e.access.Lock()
++	returnPaths := e.returnPaths
++	e.access.Unlock()
++	for _, r := range returnPaths {
++		headroom := r.ReturnHeadroom()
++		if len(r.ReturnPackets([][]byte{append(make([]byte, headroom, headroom+len(packet)), packet...)})) == 0 {
++			return
++		}
++	}
++}
++
++// echo sends the request in an IPv4 [packet] through [dial] and returns the answer as the packet the sender waits for.
++func echo(ctx context.Context, dial func(ctx context.Context, network, address string) (net.Conn, error), packet []byte) ([]byte, error) {
++	request := header.IPv4(packet)
++	conn, err := dial(ctx, "ping4", request.DestinationAddr().String())
++	if err != nil {
++		return nil, err
++	}
++	defer conn.Close()
++	deadline, _ := ctx.Deadline()
++	if err := conn.SetDeadline(deadline); err != nil {
++		return nil, err
++	}
++	// NetBird's stack puts in an identifier of its own and hands this connection only the answers to it.
++	if _, err := conn.Write(request.Payload()); err != nil {
++		return nil, err
++	}
++	answer := make([]byte, len(request.Payload()))
++	n, err := conn.Read(answer)
++	if err != nil {
++		return nil, err
++	}
++	sent, got := header.ICMPv4(request.Payload()), header.ICMPv4(answer[:n])
++	if n != len(answer) || got.Type() != header.ICMPv4EchoReply {
++		return nil, E.New("unexpected answer to a ping")
++	}
++	got.SetIdent(sent.Ident())
++	got.SetChecksum(header.ICMPv4Checksum(got[:header.ICMPv4MinimumSize], checksum.Checksum(got[header.ICMPv4MinimumSize:], 0)))
++	reply := header.IPv4(append(slices.Clone(packet[:request.HeaderLength()]), got...))
++	reply.SetSourceAddr(request.DestinationAddr())
++	reply.SetDestinationAddr(request.SourceAddr())
++	reply.SetChecksum(^reply.CalculateChecksum())
++	return reply, nil
++}
+diff --git a/protocol/netbird/ping_test.go b/protocol/netbird/ping_test.go
+new file mode 100644
+index 0000000..f785300
+--- /dev/null
++++ b/protocol/netbird/ping_test.go
+@@ -0,0 +1,96 @@
++package netbird
++
++import (
++	"context"
++	"net/netip"
++	"testing"
++	"time"
++
++	"github.com/netbirdio/wireguard-go/tun"
++	"github.com/netbirdio/wireguard-go/tun/netstack"
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-tun/gtcpip/checksum"
++	"github.com/sagernet/sing-tun/gtcpip/header"
++	N "github.com/sagernet/sing/common/network"
++)
++
++// Only pings are taken as packets: by address, or by a name whose address comes later. An IPv6 one is refused, not answered here.
++func TestPreMatchPing(t *testing.T) {
++	e := &Endpoint{}
++	for _, c := range []struct {
++		network, to string
++		want        adapter.PreMatchAction
++	}{
++		{N.NetworkICMP, "100.64.0.2", adapter.PreMatchFlow}, {N.NetworkICMP, "", adapter.PreMatchFlow}, {N.NetworkICMP, "fd00::2", adapter.PreMatchReject},
++		{N.NetworkTCP, "100.64.0.2", adapter.PreMatchContinue}, {N.NetworkUDP, "", adapter.PreMatchContinue},
++	} {
++		to, _ := netip.ParseAddr(c.to)
++		if got := e.PreMatchFlow(c.network, to); got != c.want {
++			t.Fatalf("%s to %q: %v, want %v", c.network, c.to, got, c.want)
++		}
++	}
++	if v4, _ := e.PortAddresses(); v4.IsUnspecified() {
++		t.Fatal("Direct's answers are told apart by the address")
++	}
++}
++
++// Two network stacks joined like two peers: a ping is answered by the one it names, and by nobody else.
++func TestEcho(t *testing.T) {
++	stack := func(ip string) (tun.Device, *netstack.Net) {
++		dev, n, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(ip)}, nil, 1280)
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { dev.Close() })
++		return dev, n
++	}
++	devA, netA := stack("100.64.0.1")
++	devB, _ := stack("100.64.0.2")
++	carry := func(from, to tun.Device) {
++		buf, sizes := [][]byte{make([]byte, 2048)}, []int{0}
++		for {
++			n, err := from.Read(buf, sizes, 0)
++			if err != nil {
++				return
++			}
++			if n > 0 {
++				_, _ = to.Write([][]byte{buf[0][:sizes[0]]}, 0)
++			}
++		}
++	}
++	go carry(devA, devB)
++	go carry(devB, devA)
++
++	app := netip.MustParseAddr("172.19.0.1")
++	ping := func(to string, wait time.Duration) (header.IPv4, error) {
++		p := header.IPv4(make([]byte, header.IPv4MinimumSize+header.ICMPv4MinimumSize+56))
++		p.Encode(&header.IPv4Fields{TotalLength: uint16(len(p)), TTL: 64, Protocol: uint8(header.ICMPv4ProtocolNumber)})
++		p.SetSourceAddr(app)
++		p.SetDestinationAddr(netip.MustParseAddr(to))
++		icmp := header.ICMPv4(p.Payload())
++		icmp.SetType(header.ICMPv4Echo)
++		icmp.SetIdent(4711)
++		icmp.SetSequence(3)
++		copy(icmp[header.ICMPv4MinimumSize:], "unbraid")
++		ctx, cancel := context.WithTimeout(context.Background(), wait)
++		defer cancel()
++		return echo(ctx, netA.DialContext, p)
++	}
++	for _, to := range []string{"100.64.0.2", "100.64.0.1"} { // a peer, and this device itself
++		r, err := ping(to, 5*time.Second)
++		if err != nil {
++			t.Fatal(to, err)
++		}
++		icmp := header.ICMPv4(r.Payload())
++		if r.SourceAddr().String() != to || r.DestinationAddr() != app || icmp.Type() != header.ICMPv4EchoReply ||
++			icmp.Ident() != 4711 || icmp.Sequence() != 3 || string(icmp[header.ICMPv4MinimumSize:][:7]) != "unbraid" {
++			t.Fatalf("%s: %x", to, []byte(r))
++		}
++		if checksum.Checksum(r[:r.HeaderLength()], 0) != 0xffff || checksum.Checksum(icmp, 0) != 0xffff {
++			t.Fatalf("%s: wrong checksum: %x", to, []byte(r))
++		}
++	}
++	if _, err := ping("100.64.0.9", 200*time.Millisecond); err == nil {
++		t.Fatal("a device that doesn't exist answered")
++	}
 +}
 diff --git a/protocol/netbird/status.go b/protocol/netbird/status.go
 new file mode 100644
