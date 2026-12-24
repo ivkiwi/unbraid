@@ -39,6 +39,7 @@ import app.unbraid.vpn.ShareGate
 import app.unbraid.vpn.TaildropIntake
 import app.unbraid.vpn.inboundState
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -488,7 +489,7 @@ fun SettingsScreen(ui: Ui, addProvider: () -> Unit, tour: () -> Unit, connect: (
                         Item("Tailscale", tailscaleHubSub(home.tailscale, setup.tsExit != null, if (home.tailscale) inboundHub(tsStatus, inbound) else tailscaleSub(true, vpn.phase == Phase.On, vpn.tsState)), { go("tailscale") }, icon = Icons.hub) { Chevron() },
                     ) + listOfNotNull(
                         // Your own server, found without knowing Tailscale's page: until a server is chosen or the phone is signed in.
-                        Item("Your own server (Headscale)", "Opens Tailscale with your server picked", { go("tailscale"); dialog = "tsserver-own" }).takeIf { home.tsControlUrl == null && tsShown == null },
+                        Item("Your own server (Headscale)", "Opens Tailscale with your server picked", { go("tailscale"); dialog = "tsserver-own" }, icon = Icons.dns).takeIf { home.tsControlUrl == null && tsShown == null },
                     ) + listOf(
                         Item("NetBird", when {
                             !home.netbirdReady -> "Not signed in"
@@ -879,8 +880,8 @@ fun SettingsScreen(ui: Ui, addProvider: () -> Unit, tour: () -> Unit, connect: (
                 item {
                     Column(Modifier.padding(horizontal = Gutter).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Ink.surfaceTop).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         val done = listOf(vpn.alwaysOn, vpn.lockdown).count { it }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("LEAK-PROOF", style = Type.overline, color = Ink.dim, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { // at large text the state goes below, not over the label
+                            Text("LEAK-PROOF", style = Type.overline, color = Ink.dim)
                             Text(if (!running) "CONNECT TO CHECK" else "$done OF 2", style = Type.code, color = if (!running) Ink.dim else if (done == 2) Ink.good else Ink.accent)
                         }
                         Text("Two switches in Android keep apps offline whenever $APP isn't running. Android decides both; $APP can only open its page." + if (setup.usesProxy) " A proxy server can't be used with the second one." else "", style = Type.body.copy(fontWeight = FontWeight.Normal), color = Ink.text)
@@ -1285,8 +1286,8 @@ internal fun NetbirdDialog(home: app.unbraid.data.Home, dismiss: () -> Unit, sav
     val keep = home.nbSetupKey?.takeIf { url.trim() == home.nbManagementUrl }
     Prompt("NetBird", "Save", { save(url.trim(), key.trim().ifEmpty { keep!! }) }, dismiss, enabled = urlOk && (key.isNotBlank() || keep != null), secure = true) {
         Text("Your NetBird management server (NetBird's own is https://api.netbird.io) and a setup key from its dashboard. Another server signs this phone in as a new device.", style = Type.sub)
-        DialogField(url, { url = it }, "Management server", "https://netbird.example.com", uri = true)
-        DialogField(key, { key = it }, if (keep != null) "Setup key (empty keeps the saved one)" else "Setup key", "From Setup Keys in the dashboard", secret = true)
+        DialogField(url, { url = it }, "Management server", "https://nb.example.com", uri = true)
+        DialogField(key, { key = it }, if (keep != null) "Setup key (empty keeps the saved one)" else "Setup key", "From the dashboard", secret = true)
         if (!urlOk) Text("Use a full https:// address", style = Type.caption, color = Ink.bad)
     }
 }

@@ -91,8 +91,8 @@ private fun Choose(ui: Ui, importFor: String, proxy: (() -> Unit)?, onImported: 
         if (onClose == null) {
             item { SectionLabel("Your own network") }
             val networks = listOf(
-                Other("NetBird", "Your peers and exit nodes, NetBird's cloud or your own server") { netbird = true },
-                Other("Tailscale", "Your tailnet and exit nodes, Tailscale or Headscale") { ui.useTailscaleOnly() },
+                Other("NetBird", "Peers and exit nodes, cloud or self-hosted") { netbird = true },
+                Other("Tailscale", "Tailnet and exit nodes, or Headscale") { ui.useTailscaleOnly() },
             )
             itemsIndexed(networks) { i, o -> GroupRow(i, networks.size, o.title, o.sub, onClick = o.go, leading = { Icon(Icons.hub, null, Modifier.size(24.dp), tint = Ink.accent) }, trailing = { Chevron() }) }
             item { SectionLabel("VPN providers") }
