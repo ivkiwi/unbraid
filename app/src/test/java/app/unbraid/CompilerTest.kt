@@ -323,6 +323,19 @@ class CompilerTest {
         }
     }
 
+    /** A DNS filter inside NetBird's networks is asked through NetBird, so a proxy route can't be used with it, as with any home network. */
+    @Test fun aProxyIsRefusedWithADnsFilterInsideNetbird() {
+        val nb = Home(netbird = true, nbManagementUrl = "https://nb.example.org", nbPrivateKey = key)
+        val setup = Setup(routes = listOf(socks), defaultRoute = DIRECT, apps = mapOf("com.target" to socks.id, "com.proxy" to DIRECT), home = nb,
+            prefs = app.unbraid.data.Prefs(filter = app.unbraid.data.Filter(app.unbraid.data.Filters.OWN, "100.101.0.53", routes = true)))
+        fun unavailable(s: Setup, networks: List<String>) = Compiler.Input(s, mapOf(socks.id to Socks5Link(sv(socks.id))), "app.unbraid", false, "/tmp/ts", "/tmp/cache.db",
+            socksBridges = mapOf(socks.id to Compiler.SocksBridge(22331, "bridge-user", "bridge-password", false)), nbNetworks = networks).unavailableSocks
+        assertEquals(setOf(socks.id), unavailable(setup, listOf("100.101.0.0/16")))
+        assertEquals(emptySet<String>(), unavailable(setup, listOf("100.102.0.0/16")))
+        // Home access off: the address isn't asked through NetBird.
+        assertEquals(emptySet<String>(), unavailable(setup.copy(home = nb.copy(netbird = false)), listOf("100.101.0.0/16")))
+    }
+
     /** The tailnet's DNS rules reach the engine's config. */
     @Test fun theTailnetsDnsRulesChangeTheConfig() {
         val rules = TailnetDns("https://controlplane.tailscale.com", "example.com", "u", listOf(TsDnsRoute("corp.example", listOf(TsDnsServer("100.64.0.2", true, false))), TsDnsRoute(".", emptyList(), false)))

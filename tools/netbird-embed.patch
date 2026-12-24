@@ -273,6 +273,35 @@ index 0000000..233d0b7
 +func isExit(routes []*route.Route) bool {
 +	return len(routes) > 0 && (route.IsV4DefaultRoute(routes[0].Network) || route.IsV6DefaultRoute(routes[0].Network))
 +}
+diff --git a/client/firewall/uspfilter/log/log.go b/client/firewall/uspfilter/log/log.go
+index 03e7d48..1dde4ab 100644
+--- a/client/firewall/uspfilter/log/log.go
++++ b/client/firewall/uspfilter/log/log.go
+@@ -415,20 +415,11 @@ func (l *Logger) handleShutdown(buffer *[]byte) {
+ 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+ 	defer cancel()
+ 
+-	for {
+-		select {
+-		case msg := <-l.msgChannel:
+-			l.processMessage(msg, buffer)
+-		case <-ctx.Done():
+-			l.flushBuffer(buffer)
+-			return
+-		}
+-
+-		if len(l.msgChannel) == 0 {
+-			l.flushBuffer(buffer)
+-			return
+-		}
++	// Checked before waiting: with nothing queued there is nothing to wait for.
++	for len(l.msgChannel) > 0 && ctx.Err() == nil {
++		l.processMessage(<-l.msgChannel, buffer)
+ 	}
++	l.flushBuffer(buffer)
+ }
+ 
+ // worker is the main goroutine that processes log messages
 diff --git a/client/internal/connect.go b/client/internal/connect.go
 index fa6808b..7e6694c 100644
 --- a/client/internal/connect.go

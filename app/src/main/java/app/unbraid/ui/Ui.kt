@@ -821,6 +821,11 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     fun setNetbird(url: String, key: String) {
         val h = setup.value.home
         if (url == h.nbManagementUrl && key == h.nbSetupKey && h.nbPrivateKey != null) { clearClipboardIf(key); return } // nothing changed
+        // Exit nodes are named by their account: the same name on another server is another node.
+        if (h.netbirdReady && url != h.nbManagementUrl && setup.value.nbRoutes.isNotEmpty()) {
+            notice.value = "Your NetBird exit-node route belongs to the current server. Remove the route or sign out of NetBird first."
+            return
+        }
         val same = url == h.nbManagementUrl && h.nbPrivateKey != null
         val device = h.nbPrivateKey?.takeIf { same } ?: WgKeys.generate().private
         // A first sign-in turns NetBird on; a new key for the one set up keeps the user's choice.

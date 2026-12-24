@@ -483,6 +483,10 @@ class FakePoolTest {
                 assertEquals(emptyList<String>(), r.nbNetworks); assertEquals(emptyList<String>(), r.nbNames)
             }
         }
+        // The networks and names the account reports now are what the restored engine routes; another account's never.
+        val now = listOf("100.101.0.0/16", "192.168.77.0/24") to listOf("nas.netbird.cloud")
+        FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, false, nbMap = now) { emptySet() }.let { assertEquals(now, it.nbNetworks to it.nbNames) }
+        assertEquals(emptyList<String>(), FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, false, nbAccount = null, nbMap = now) { emptySet() }.nbNetworks)
         // Left out, it keeps what ran.
         assertEquals(last.nbNetworks, FakePool.restoreInput(last, null, 3, 2 to "new", null, null, false, false, false) { emptySet() }.nbNetworks)
     }
@@ -694,7 +698,8 @@ class FakePoolTest {
 
     /** Every engine start clears what was checked through the old engine: a route that answered it proves nothing now. */
     @Test fun aRestartForgetsWhatTheOldEngineShowed() {
-        val s = app.unbraid.vpn.VpnState(notAnswering = setOf("own"), passed = app.unbraid.vpn.Health.Passed(3, 1, emptyMap()), engine = 3)
+        val s = app.unbraid.vpn.VpnState(notAnswering = setOf("own"), passed = app.unbraid.vpn.Health.Passed(3, 1, emptyMap()), engine = 3,
+            nb = app.unbraid.vpn.NbStatus("running"))
         assertEquals(app.unbraid.vpn.VpnState(engine = 4), s.restarted(4))
     }
 
@@ -709,7 +714,9 @@ class FakePoolTest {
         assertTrue(vpn.contains("FakePool.spend(input.fakeBlock, lastBlock, filesDir) { store.fakeBlock = it }"))
         assertTrue(vpn.contains("FakePool.restart(gone, lastBlock, filesDir, prepare = { spent ->"))
         assertTrue(vpn.contains("FakePool.restoreInput(lastInput ?: error(\"nothing ran\"), block, spent, "))
-        assertTrue(vpn.contains("tsLoginPending, move, ::verifiedSetup, socksEndpoints(),\n                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount) { blockedKin(it) }"))
+        assertTrue(vpn.contains("tsLoginPending, move, ::verifiedSetup, socksEndpoints(),\n                store.taildropSnapshot(), store.inboundSnapshot(), store.setup.value.home.nbAccount, nbMap(store.setup.value)) { blockedKin(it) }"))
+        // Nor does a refused edit keep NetBird networks reported since out of the engine that stays.
+        assertTrue(vpn.contains("!== it } == true || staleNb() || movedNb(),"))
         // A NetBird account gone since is applied at once, not once another route's provider answers.
         assertTrue(vpn.contains("val stopNow = staleNb() ||"))
         // An app whose lookup fails stays inside, at a start and on a restore alike; it costs no other app its own.

@@ -152,7 +152,7 @@ object Compiler {
         val companions = HashSet<String>()
         for (r in routed) {
             val profile = r.socks5 ?: continue
-            val problem = socksPolicyProblem(i.setup, r, i.selfPackage, i.lockdown, i.blockedKin, i.tsSuffix)
+            val problem = socksPolicyProblem(i.setup, r, i.selfPackage, i.lockdown, i.blockedKin, i.tsSuffix, nbHome(i.setup, i.nbNetworks, i.nbNames))
             // Its app keeps its place also while the route can't be used: moved out of the tunnel and back, Android would
             // end one tunnel before the next starts.
             if (problem == null) companions.add(profile.packageName)
@@ -176,12 +176,12 @@ object Compiler {
     }
 
     fun socksPolicyProblem(setup: Setup, route: Route, selfPackage: String, lockdown: Boolean,
-        blockedKin: Set<String>, tsSuffix: String? = null): String? {
+        blockedKin: Set<String>, tsSuffix: String? = null, nb: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()): String? {
         val profile = route.socks5 ?: return null
         return socksRouteProblem(setup, route) ?: when {
             lockdown -> "Android's Block connections without VPN is on, and a proxy server can't be used with it"
             profile.packageName == selfPackage || profile.packageName in blockedKin -> "Its proxy app can't go Direct on its own, as it shares its Android user ID"
-            setup.prefs.filter.routes && setup.prefs.filter.server()?.let { homeVia(setup, it, tsDomains(setup.home, tsSuffix)) } != null ->
+            setup.prefs.filter.routes && setup.prefs.filter.server()?.let { homeVia(setup, it, tsDomains(setup.home, tsSuffix), nb.first, nb.second) } != null ->
                 "A proxy server can't use a DNS filter in your home network"
             else -> null
         }
@@ -367,8 +367,7 @@ object Compiler {
         val inbound = i.inbound?.takeIf { homeTs }
         // The same for NetBird: its peers and routed networks for every app only with the home toggle on.
         val nb = s.netbird
-        val homeNb = nb && s.home.netbird
-        val (nbNets, nbNames) = if (homeNb) nbUsed(i.nbNetworks, i.nbNames) else emptyList<String>() to emptyList<String>()
+        val (nbNets, nbNames) = nbHome(s, i.nbNetworks, i.nbNames)
         // A filter that lives in a home network is asked through that tunnel, as any connection to its address goes.
         val filterVia = filter?.let { homeVia(s, it, tsDomains, nbNets, nbNames) }
         // A filter reached by name through a home tunnel is looked up with that tunnel's own DNS.
@@ -955,8 +954,12 @@ object Compiler {
     /** Whether IPv4 address [ip] lies in the home WireGuard networks of [s], as the rules have them. */
     internal fun inHomeWg(s: Setup, ip: String) = s.home.wg?.let(::homeCidrs).orEmpty().any { within(ip, it) }
 
+    /** What the rules of [s] use of the networks and names NetBird reported ([nbUsed]): nothing with the home toggle off. */
+    fun nbHome(s: Setup, networks: List<String>, names: List<String>) =
+        if (s.netbird && s.home.netbird) nbUsed(networks, names) else emptyList<String>() to emptyList<String>()
+
     /** Whether IPv4 address [ip] lies in the NetBird networks [i] routes to NetBird, ahead of the tailnet's range. */
-    internal fun inNetbird(i: Input, ip: String) = i.setup.netbird && i.setup.home.netbird && nbUsed(i.nbNetworks, emptyList()).first.any { within(ip, it) }
+    internal fun inNetbird(i: Input, ip: String) = nbHome(i.setup, i.nbNetworks, emptyList()).first.any { within(ip, it) }
 
     /**
      * The home tunnel that reaches DNS server [d], or null when it is out on the internet: the home WireGuard tunnel,
