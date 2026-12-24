@@ -25,13 +25,32 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" >/dev/null # the platform (compileSdk) is fetched by the Android Gradle plugin
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+      # The engine takes half the build and rarely changes: one built here from the same scripts and patches is used again.
+      - uses: actions/cache/restore@v5
+        id: engine
+        with:
+          path: |
+            app/libs/libbox.aar
+            app/libs/libbox.aar.sha256
+            app/src/main/assets/notices.txt
+          key: engine-${{ hashFiles('tools/**', 'LICENSE', '.github/workflows/build.yml') }}
       - uses: actions/cache@v5
+        if: steps.engine.outputs.cache-hit != 'true'
         with:
           path: ~/go/pkg/mod
           key: gomod-${{ hashFiles('tools/build-libbox.sh', 'tools/*.patch') }}
           restore-keys: gomod-
       - name: Engine (libbox.aar)
+        if: steps.engine.outputs.cache-hit != 'true'
         run: tools/build-libbox.sh
+      - uses: actions/cache/save@v5 # before the gate below, so the run after a changed engine has it too
+        if: steps.engine.outputs.cache-hit != 'true'
+        with:
+          path: |
+            app/libs/libbox.aar
+            app/libs/libbox.aar.sha256
+            app/src/main/assets/notices.txt
+          key: ${{ steps.engine.outputs.cache-primary-key }}
       - uses: gradle/actions/setup-gradle@v5
         with: { cache-read-only: false } # by default only the default branch saves it, and that one has no builds
       # Unit tests first: they don't need the committed checksum (the build script just wrote the new one), so a
@@ -43,6 +62,7 @@ jobs:
       - name: Engine checksum and licences vs committed
         id: gate
         run: |
+          (cd app/libs && sha256sum -c libbox.aar.sha256)
           if ! git diff --exit-code --stat app/libs/libbox.aar.sha256 app/src/main/assets/notices.txt; then
             echo "::error::The engine built here differs from the committed one. If that is intended, commit the files in the engine-files artifact. Checksum: $(cat app/libs/libbox.aar.sha256)"
             exit 1
