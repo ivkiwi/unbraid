@@ -182,7 +182,7 @@ object Compiler {
         return socksRouteProblem(setup, route) ?: when {
             lockdown -> "Android's Block connections without VPN is on, and a proxy server can't be used with it"
             profile.packageName == selfPackage || profile.packageName in blockedKin -> "Its proxy app can't go Direct on its own, as it shares its Android user ID"
-            setup.prefs.filter.routes && setup.prefs.filter.server()?.let { homeVia(setup, it, tsDomains(setup.home, tsSuffix), nb.first, nb.second) } != null ->
+            setup.prefs.filter.routes && setup.prefs.filter.server()?.let { homeVia(setup, it, tsDomains(setup.home, tsSuffix), nb.first, nb.second, tsSuffix) } != null ->
                 "A proxy server can't use a DNS filter in your home network"
             else -> null
         }
@@ -369,14 +369,8 @@ object Compiler {
         // The same for NetBird: its peers and routed networks for every app only with the home toggle on.
         val nb = s.netbird
         val (nbNets, nbNames) = nbHome(s, i.nbNetworks, i.nbNames)
-        // A filter that lives in a home network is asked through that tunnel, as any connection to its address goes.
-        val filterVia = filter?.let { homeVia(s, it, tsDomains, nbNets, nbNames) }
-        // A filter reached by name through a home tunnel is looked up with that tunnel's own DNS.
-        val viaBoot = if (filterVia == NB_TAG) "dns-netbird" else "dns-tailnet"
         // A route on its OpenVPN server's pushed DNS asks that tunnel's one DNS server (the engine allows one per tunnel).
         val ovpnDns = { id: String -> i.links[id] is OvpnLink && s.route(id)?.let(pushedDns) == true }
-        // A filter reached by name, on an imported OpenVPN route, is looked up with that tunnel's pushed DNS (it may only be known there).
-        val ovpnBoot = { id: String -> filterRoutes && filter != null && filterVia == null && Filters.byName(filter) && i.links[id] is OvpnLink && s.route(id)?.imported == true }
         // A Shadowsocks plugin (obfs-local, v2ray-plugin) carries TCP only: the engine sends UDP straight to the server,
         // past the plugin, where a server behind one often doesn't answer. Such routes look names up over TCP and carry no UDP.
         val tcpOnly = { id: String ->
@@ -390,15 +384,6 @@ object Compiler {
         // Direct websites are looked up with the filter when Direct traffic passing through is: also when the only filtered
         // Direct app lost its rule above, kept inside for another app of its user id.
         val directSitesFiltered = directFiltered || through.isNotEmpty() || i.setup.apps.any { (p, r) -> r == DIRECT && s.prefs.filter.through(p) }
-        // Pause on trusted Wi-Fi: a filter inside the home ranges ([filterVia]) is asked straight on the network there, by
-        // a twin of every server that names it ([twin]) with no tunnel, as if it were out on the internet. Decided by the
-        // switch alone, as the home ranges' own rule is: naming a network leaves the config as it is (an empty list
-        // reports the marker for no network, so a twin never runs). A filter out on the internet keeps none: only a tunnel reaches it.
-        val filterLan = filterVia == "home-wg" && s.home.pauseOnWifi
-        val twin: Map<String, String> = if (!filterLan) emptyMap() else buildMap {
-            if (filterRoutes) active.filter { !ovpnDns(it.id) }.forEach { put("dns-r-${it.id}", "dns-r-${it.id}-lan") }
-            if (directSitesFiltered) put("dns-filter", "dns-filter-lan")
-        }
         val defaultDns = if (directFiltered && !defaultBlocked) "dns-filter" else if (s.defaultRoute == DIRECT || defaultBlocked || active.isEmpty()) "local" else dnsFor(s.defaultRoute)
         // Every tunnel the app can test, with the DNS of a route on it; Tailscale even without an exit route (its nodes).
         val probeTags = active.groupBy { tag(it.id) }.mapValues { (_, rs) -> dnsFor(rs.first().id) }.toMutableMap()
@@ -483,6 +468,33 @@ object Compiler {
                 homeWg?.let { w -> homeCidrs(w).any { within(r.server, it) } } == true
         }
         val lanDns = dnsRules.indices.map { "dns-rule-$it-lan" }
+        // A tailnet rule above a Headscale MagicDNS domain the user hasn't allowed leaves that domain's names to their
+        // usual way, at the lookup and at the connection: each of its rules matches its names and NOT that domain's.
+        val carved = DnsRules.carved(s, i.tsSuffix)
+        val cuts = dnsRules.map { r -> carved?.takeIf { DnsRules.tailnets(r, s, refused) && Sites.under(it, r.names) } }
+        // A filter reached by name is looked up as any app would look that name up: by the rule that answers it, never by a
+        // route's own resolver or the phone's.
+        val filterRule = filter?.takeIf { Filters.byName(it) && homeVia(s, it, tsDomains, nbNets, nbNames, rule = null) == null }?.let { f ->
+            dnsRules.indices.filter { n -> DnsRules.covers(dnsRules[n], f.ip) && cuts[n]?.let { Sites.under(f.ip, it) } != true }.maxByOrNull { dnsRules[it].names.length }
+        }
+        // A filter that lives in a home network is asked through that tunnel, as any connection to its address goes.
+        val filterVia = filter?.let { homeVia(s, it, tsDomains, nbNets, nbNames, rule = filterRule?.takeIf { n -> placed[n] }?.let(dnsRules::get)) }
+        // What looks its name up: the rule's server (nothing, when the rule can't run), or the DNS of the home tunnel it is
+        // reached through; null = no rule or home network has the name, so each route looks it up in its own tunnel.
+        val filterBoot = if (filterRule != null) (if (placed[filterRule]) ruleDns[filterRule] else "dns-none")
+            else if (filterVia == NB_TAG) "dns-netbird" else if (filterVia == TS_TAG) "dns-tailnet" else null
+        // A filter reached by name, on an imported OpenVPN route, is looked up with that tunnel's pushed DNS (it may only be known there).
+        val ovpnBoot = { id: String -> filterRoutes && filter != null && filterBoot == null && Filters.byName(filter) && i.links[id] is OvpnLink && s.route(id)?.imported == true }
+        // Pause on trusted Wi-Fi: a filter inside the home ranges ([filterVia]) is asked straight on the network there, by
+        // a twin of every server that names it ([twin]) with no tunnel, as if it were out on the internet. Decided by the
+        // switch alone, as the home ranges' own rule is: naming a network leaves the config as it is (an empty list
+        // reports the marker for no network, so a twin never runs). A filter out on the internet keeps none: only a tunnel reaches it.
+        val filterLan = filterVia == "home-wg" && s.home.pauseOnWifi && (filterRule == null || lan[filterRule])
+        val filterLanBoot = filterRule?.let(lanDns::get) ?: "local"
+        val twin: Map<String, String> = if (!filterLan) emptyMap() else buildMap {
+            if (filterRoutes) active.filter { !ovpnDns(it.id) }.forEach { put("dns-r-${it.id}", "dns-r-${it.id}-lan") }
+            if (directSitesFiltered) put("dns-filter", "dns-filter-lan")
+        }
         // What one branch of a paused rule is gated on: the trusted Wi-Fi, or any network but it.
         fun wifi(trusted: Boolean) = if (trusted) obj("wifi_ssid" to arr(TRUSTED_WIFI)) else obj("wifi_ssid" to arr(TRUSTED_WIFI), "invert" to true)
         // [rule] as it is, or, when [tag] names a server with a twin here, the two rules that choose between them: one per
@@ -496,10 +508,6 @@ object Compiler {
         } ?: listOf(rule)
         // The home network's own ranges, as a rule that matches them is written.
         val homeRanges = JsonArray((homeWg?.let(::homeCidrs) ?: emptyList()).map(::JsonPrimitive))
-        // A tailnet rule above a Headscale MagicDNS domain the user hasn't allowed leaves that domain's names to their
-        // usual way, at the lookup and at the connection: each of its rules matches its names and NOT that domain's.
-        val carved = DnsRules.carved(s, i.tsSuffix)
-        val cuts = dnsRules.map { r -> carved?.takeIf { DnsRules.tailnets(r, s, refused) && Sites.under(it, r.names) } }
         // [also]: further conditions the rule's names must meet too (a logical "and": in one rule the engine ORs names and addresses).
         fun cut(n: Int, r: JsonObject, vararg also: JsonObject?): JsonObject {
             val more = also.filterNotNull() + listOfNotNull(cuts[n]?.let { c -> obj("domain_suffix" to arr(c), "invert" to true) })
@@ -544,23 +552,25 @@ object Compiler {
                         val boot = "boot-${tag(r.id)}"
                         val own = obj("type" to if (tcpDns(r.id)) "tcp" else "udp", "tag" to "dns-r-${r.id}", "server" to dnsServer(s, r, i.links[r.id]), "detour" to tag(r.id))
                         if (filter == null || !filterRoutes) add(own) else if (filterVia != null) {
-                            add(filterDns(filter, "dns-r-${r.id}", filterVia, viaBoot))
+                            add(filterDns(filter, "dns-r-${r.id}", filterVia, filterBoot ?: "local"))
                             // The same filter asked straight on the network, for the trusted Wi-Fi: nothing changed but the tunnel.
-                            if (filterLan) add(filterDns(filter, "dns-r-${r.id}-lan", "direct", "local"))
+                            if (filterLan) add(filterDns(filter, "dns-r-${r.id}-lan", "direct", filterLanBoot))
                         } else {
-                            // A filter reached by name is looked up first through the same tunnel, with the route's own resolver.
-                            if (Filters.byName(filter) && boots.add(boot)) add(
+                            // A filter reached by name is looked up first through the same tunnel, with the route's own resolver, unless a rule has the name.
+                            if (Filters.byName(filter) && filterBoot == null && boots.add(boot)) add(
                                 if (ovpnBoot(r.id)) obj("type" to "openvpn", "tag" to boot, "endpoint" to tag(r.id), "accept_default_resolvers" to true, "fallback_server" to "9.9.9.9")
                                 else JsonObject(own + ("tag" to JsonPrimitive(boot))),
                             )
-                            add(filterDns(filter, "dns-r-${r.id}", tag(r.id), boot, tcpDns(r.id)))
+                            add(filterDns(filter, "dns-r-${r.id}", tag(r.id), filterBoot ?: boot, tcpDns(r.id)))
                         }
                     }
                     // Direct traffic the filter applies to goes to it straight, not through a tunnel.
                     if (filter != null && directSitesFiltered) {
-                        add(filterDns(filter, "dns-filter", filterVia ?: "direct", if (filterVia != null) viaBoot else "local"))
-                        if (filterLan) add(filterDns(filter, "dns-filter-lan", "direct", "local"))
+                        add(filterDns(filter, "dns-filter", filterVia ?: "direct", filterBoot ?: "local"))
+                        if (filterLan) add(filterDns(filter, "dns-filter-lan", "direct", filterLanBoot))
                     }
+                    // A rule that can't run answers nothing, so the filter it names isn't found and nothing is asked past it.
+                    if (filter != null && filterBoot == "dns-none" && (filterRoutes || directSitesFiltered)) add(JsonObject(obj("type" to "hosts", "tag" to "dns-none") + ("predefined" to obj(filter.ip to arr()))))
                     active.filter { ovpnDns(it.id) }.map { tag(it.id) }.distinct().forEach { t ->
                         // A server that pushes no DNS at all is answered by Quad9 through the same tunnel (an engine patch).
                         add(obj("type" to "openvpn", "tag" to "dns-ovpn-$t", "endpoint" to t, "accept_default_resolvers" to true, "fallback_server" to "9.9.9.9"))
@@ -984,17 +994,20 @@ object Compiler {
     /**
      * The home tunnel that reaches DNS server [d], or null when it is out on the internet: the home WireGuard tunnel,
      * NetBird or the tailnet for an address inside it, NetBird or the tailnet for a name their DNS answers ([nbNames],
-     * [tsDomains]). The same order as for an app's connection to that address. The local network is left out: there
-     * the address is whoever holds it.
+     * [tsDomains]) or a name rule answers through it ([rule]). The same order as for an app's connection to that address.
+     * The local network is left out: there the address is whoever holds it.
      */
     fun homeVia(s: Setup, d: Filters.Dns, tsDomains: List<String> = listOfNotNull(if (officialTs(s.home)) "ts.net" else s.home.tsSuffixAllowed),
-                nbNets: List<String> = emptyList(), nbNames: List<String> = emptyList()): String? = when {
+                nbNets: List<String> = emptyList(), nbNames: List<String> = emptyList(), reported: String? = null,
+                rule: app.unbraid.data.DnsRule? = filterRule(s, d, reported)?.takeIf { it.placed }?.rule): String? = when {
         inHomeWg(s, d.ip) -> "home-wg"
         nbNets.any { within(d.ip, it) } || Filters.byName(d) && d.ip.lowercase().trimEnd('.') in nbNames -> NB_TAG
-        !s.home.tailscale -> null
-        (homeSubnets(s) + TAILNET).any { within(d.ip, it) } || Filters.byName(d) && tsDomains.any { d.ip.endsWith(".$it") } -> TS_TAG
-        else -> null
+        s.home.tailscale && ((homeSubnets(s) + TAILNET).any { within(d.ip, it) } || Filters.byName(d) && tsDomains.any { Sites.under(d.ip, it) }) -> TS_TAG
+        else -> when (rule?.via) { "wg" -> "home-wg"; DnsRules.VIA_NB -> NB_TAG; "ts", DnsRules.VIA_TAILNET -> TS_TAG; else -> null }
     }
+
+    /** The name rule that looks up DNS server [d], as it answers any app ([DnsRules.answer]); null for one reached by address. */
+    fun filterRule(s: Setup, d: Filters.Dns, reported: String? = null) = d.takeIf(Filters::byName)?.let { DnsRules.answer(it.ip, s, reported) }
 
     /** Networks to send through the home tunnel: its private AllowedIPs; else the interface's own subnet. */
     fun homeCidrs(p: WgPeer): List<String> = p.allowedIps.mapNotNull(::canonical).filter(::isPrivate).distinct().ifEmpty {

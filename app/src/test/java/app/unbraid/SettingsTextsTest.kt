@@ -31,6 +31,12 @@ class SettingsTextsTest {
         assertEquals("tls://dns.corp.example · through Tailscale", line("tls://dns.corp.example", app.unbraid.data.Home(tailscale = true, tsControlUrl = "https://hs.example.org", tsSuffixAllowed = "corp.example")))
         assertEquals("tls://dns.example.org", line("tls://dns.example.org"))
         assertEquals("nonsense · not encrypted", line("nonsense"))
+        // A name a rule of yours answers is reached as that rule goes, or not at all while the rule can't run.
+        fun ruled(via: String, home: app.unbraid.data.Home) = app.unbraid.ui.ownDnsSub(app.unbraid.data.Setup(home = home, prefs = app.unbraid.data.Prefs(
+            filter = Filter(app.unbraid.data.Filters.OWN, "tls://dns.corp.example"), dnsRules = listOf(app.unbraid.data.DnsRule("corp.example", "100.101.1.2", via)))))
+        assertEquals("tls://dns.corp.example · through Tailscale", ruled("ts", app.unbraid.data.Home(tailscale = true)))
+        assertEquals("tls://dns.corp.example · needs Reach your tailnet on, under Tailscale", ruled("ts", app.unbraid.data.Home()))
+        assertEquals("tls://dns.corp.example · its rule in Local names can't run now", ruled("wg", app.unbraid.data.Home()))
         // A server in NetBird's network: through NetBird with its home toggle on, else that toggle is what it needs.
         val nb = app.unbraid.vpn.NbStatus(state = "running", network = "100.101.0.0/16")
         fun nbLine(home: Boolean, exit: Boolean = true) = app.unbraid.ui.ownDnsSub(app.unbraid.data.Setup(
