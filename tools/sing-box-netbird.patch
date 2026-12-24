@@ -33,13 +33,20 @@ index d42e5d9..d99c29c 100644
  	case TypeCloudflared:
 diff --git a/experimental/libbox/netbird.go b/experimental/libbox/netbird.go
 new file mode 100644
-index 0000000..dd14b3f
+index 0000000..31ced3a
 --- /dev/null
 +++ b/experimental/libbox/netbird.go
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,60 @@
 +package libbox
 +
-+import "github.com/sagernet/sing-box/protocol/netbird"
++import (
++	"context"
++	"time"
++
++	"github.com/sagernet/sing-box/protocol/netbird"
++
++	"github.com/netbirdio/netbird/client/embed"
++)
 +
 +// NetbirdStatus describes the running NetBird endpoint as JSON (state, this device, peers, exit nodes).
 +func NetbirdStatus() string {
@@ -50,6 +57,45 @@ index 0000000..dd14b3f
 +// interface, which the engine itself isn't told of.
 +func NetbirdNetworkChanged() {
 +	netbird.NetworkChanged()
++}
++
++// NetbirdPing sends one echo request to a peer through the running endpoint; the answer's time in milliseconds.
++func NetbirdPing(address string, timeoutMs int32) (float64, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
++	defer cancel()
++	took, err := netbird.Ping(ctx, address)
++	return float64(took) / float64(time.Millisecond), err
++}
++
++// NetbirdSignInHandler shows the sign-in page: its address, and the code it must repeat ("" when there is none).
++type NetbirdSignInHandler interface {
++	OnPage(url string, code string)
++}
++
++// NetbirdSignIn is one browser sign-in to a NetBird management server; it needs no running endpoint.
++type NetbirdSignIn struct {
++	ctx    context.Context
++	cancel context.CancelFunc
++}
++
++func NewNetbirdSignIn() *NetbirdSignIn {
++	ctx, cancel := context.WithCancel(context.Background())
++	return &NetbirdSignIn{ctx, cancel}
++}
++
++// Run blocks until the user confirmed in the browser and the server registered this device under privateKey (or
++// renewed its login).
++func (s *NetbirdSignIn) Run(managementURL string, privateKey string, hostname string, handler NetbirdSignInHandler) error {
++	return embed.SignIn(s.ctx, managementURL, privateKey, hostname, handler.OnPage)
++}
++
++func (s *NetbirdSignIn) Cancel() {
++	s.cancel()
++}
++
++// NetbirdSignOut removes this device from its management server.
++func NetbirdSignOut(managementURL string, privateKey string) error {
++	return embed.SignOut(context.Background(), managementURL, privateKey)
 +}
 diff --git a/include/registry.go b/include/registry.go
 index 9bb9220..6dcd4c6 100644
@@ -103,10 +149,10 @@ index 0000000..3c5b50c
 +}
 diff --git a/protocol/netbird/dns.go b/protocol/netbird/dns.go
 new file mode 100644
-index 0000000..ceb90dd
+index 0000000..9dc335e
 --- /dev/null
 +++ b/protocol/netbird/dns.go
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,124 @@
 +package netbird
 +
 +import (
@@ -130,7 +176,8 @@ index 0000000..ceb90dd
 +var _ adapter.DNSTransport = (*DNSTransport)(nil)
 +
 +// DNSTransport answers the DNS names of NetBird peers (peer.netbird.cloud or a self-hosted domain) with their
-+// addresses. Other names, and NetBird's own nameserver groups, aren't answered here.
++// addresses, and other names from the records kept in management. NetBird's nameserver groups are asked by the app's own
++// rules, not here.
 +type DNSTransport struct {
 +	dns.TransportAdapter
 +	ctx         context.Context
@@ -181,12 +228,46 @@ index 0000000..ceb90dd
 +	addresses, known := hosts[mDNS.CanonicalName(question.Name)]
 +	switch {
 +	case !known:
-+		return reply(message, mDNS.RcodeNameError), nil
++		client, err := t.endpoint.ready()
++		if err != nil {
++			return nil, err
++		}
++		answer, err := client.ExchangeDNS(message)
++		if err != nil {
++			return nil, err
++		}
++		return t.follow(ctx, question, answer)
 +	case question.Qtype == mDNS.TypeA && len(addresses) > 0:
 +		return dns.FixedResponse(message.Id, question, addresses, C.DefaultDNSTTL), nil
 +	default: // a peer's name, asked for another type (AAAA, HTTPS…) or with no IPv4 address: it exists, with no record
 +		return reply(message, mDNS.RcodeSuccess), nil
 +	}
++}
++
++// follow completes a record that is a CNAME to a name outside NetBird's records: the app's own rules say who answers
++// that one.
++func (t *DNSTransport) follow(ctx context.Context, question mDNS.Question, answer *mDNS.Msg) (*mDNS.Msg, error) {
++	if question.Qtype != mDNS.TypeA || answer.Rcode != mDNS.RcodeServerFailure || len(answer.Answer) == 0 {
++		return answer, nil
++	}
++	alias, ok := answer.Answer[len(answer.Answer)-1].(*mDNS.CNAME)
++	if !ok {
++		return answer, nil
++	}
++	addresses, err := t.endpoint.dnsRouter.Lookup(ctx, alias.Target, adapter.DNSQueryOptions{})
++	if err != nil {
++		return nil, E.Cause(err, "resolve ", alias.Target)
++	}
++	for _, a := range addresses {
++		if a = a.Unmap(); a.Is4() {
++			answer.Answer = append(answer.Answer, &mDNS.A{
++				Hdr: mDNS.RR_Header{Name: alias.Target, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: C.DefaultDNSTTL},
++				A:   a.AsSlice(),
++			})
++		}
++	}
++	answer.Rcode = mDNS.RcodeSuccess
++	return answer, nil
 +}
 +
 +func reply(message *mDNS.Msg, rcode int) *mDNS.Msg {
@@ -198,10 +279,10 @@ index 0000000..ceb90dd
 +}
 diff --git a/protocol/netbird/dns_test.go b/protocol/netbird/dns_test.go
 new file mode 100644
-index 0000000..056f606
+index 0000000..4a1deb7
 --- /dev/null
 +++ b/protocol/netbird/dns_test.go
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,112 @@
 +package netbird
 +
 +import (
@@ -211,6 +292,7 @@ index 0000000..056f606
 +	"time"
 +
 +	mDNS "github.com/miekg/dns"
++	"github.com/sagernet/sing-box/adapter"
 +	"github.com/sagernet/sing-box/option"
 +)
 +
@@ -241,8 +323,9 @@ index 0000000..056f606
 +			t.Fatalf("%s %d: %v", q.name, q.qtype, r)
 +		}
 +	}
-+	if r := ask("other.netbird.cloud.", mDNS.TypeA); r.Rcode != mDNS.RcodeNameError {
-+		t.Fatalf("unknown name: %v", r)
++	// Any other name is for NetBird's own resolver: an error while it doesn't run, never "no such name".
++	if _, err := tr.Exchange(context.Background(), new(mDNS.Msg).SetQuestion("other.netbird.cloud.", mDNS.TypeA)); err == nil {
++		t.Fatal("answered a name NetBird's resolver has to answer")
 +	}
 +	// Not started and nothing cached: an error, never an answer that could be cached as "no such name".
 +	if _, err := (&DNSTransport{endpoint: &Endpoint{}}).Exchange(context.Background(), new(mDNS.Msg).SetQuestion("nas.netbird.cloud.", mDNS.TypeA)); err == nil {
@@ -250,6 +333,41 @@ index 0000000..056f606
 +	}
 +	if bareIP("100.101.0.7/16") != "100.101.0.7" || bareIP("100.101.0.7") != "100.101.0.7" {
 +		t.Fatal("bareIP")
++	}
++}
++
++type fixedRouter struct {
++	adapter.DNSRouter
++	asked string
++}
++
++func (r *fixedRouter) Lookup(_ context.Context, domain string, _ adapter.DNSQueryOptions) ([]netip.Addr, error) {
++	r.asked = domain
++	return []netip.Addr{netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("192.0.2.1")}, nil
++}
++
++// A CNAME that leads outside NetBird's records is resolved by the app's own rules.
++func TestFollow(t *testing.T) {
++	router := &fixedRouter{}
++	tr := &DNSTransport{endpoint: &Endpoint{dnsRouter: router}}
++	message := new(mDNS.Msg).SetQuestion("out.example.com.", mDNS.TypeA)
++	answer := new(mDNS.Msg).SetRcode(message, mDNS.RcodeServerFailure)
++	answer.Answer = []mDNS.RR{&mDNS.CNAME{Hdr: mDNS.RR_Header{Name: "out.example.com."}, Target: "elsewhere.test."}}
++	got, err := tr.follow(context.Background(), message.Question[0], answer)
++	if err != nil || router.asked != "elsewhere.test." || got.Rcode != mDNS.RcodeSuccess || len(got.Answer) != 2 ||
++		got.Answer[1].(*mDNS.A).A.String() != "192.0.2.1" {
++		t.Fatalf("%v %v, asked %q", got, err, router.asked)
++	}
++	missing := new(mDNS.Msg).SetRcode(message, mDNS.RcodeNameError)
++	if got, _ := tr.follow(context.Background(), message.Question[0], missing); got != missing {
++		t.Fatalf("a missing name: %v", got)
++	}
++}
++
++func TestLastHeard(t *testing.T) {
++	e := &Endpoint{}
++	if e.lastHeard("a", 0) != 0 || e.lastHeard("a", 5) != 5 || e.lastHeard("a", 0) != 5 {
++		t.Fatal("last heard")
 +	}
 +}
 +
@@ -279,10 +397,10 @@ index 0000000..056f606
 +}
 diff --git a/protocol/netbird/endpoint.go b/protocol/netbird/endpoint.go
 new file mode 100644
-index 0000000..6baa809
+index 0000000..ab25927
 --- /dev/null
 +++ b/protocol/netbird/endpoint.go
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,453 @@
 +// Package netbird runs NetBird's embeddable client (userspace network stack) as a sing-box endpoint: connections
 +// sent to it go to NetBird peers, their routed networks, or the selected exit node.
 +package netbird
@@ -294,6 +412,7 @@ index 0000000..6baa809
 +	"net"
 +	"net/netip"
 +	"net/url"
++	"os"
 +	"slices"
 +	"strings"
 +	"sync"
@@ -351,6 +470,10 @@ index 0000000..6baa809
 +	hostsCache map[string][]netip.Addr
 +	hostsAt    time.Time
 +	hostsToken any // the engine the cache was read from ([embed.Client.MapToken])
++	dnsCache   []DNSRoute
++	dnsToken   any
++	// heard is when each peer was last heard from: NetBird forgets it as the peer disconnects.
++	heard map[string]int64
 +}
 +
 +func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.NetbirdEndpointOptions) (adapter.Endpoint, error) {
@@ -386,6 +509,10 @@ index 0000000..6baa809
 +			return E.Cause(err, "list interfaces for NetBird")
 +		}
 +		discover = interfaces{e.network}
++	}
++	// With a real version the management server could turn on NetBird's own metrics upload: set, its word is ignored.
++	if err := os.Setenv("NB_METRICS_PUSH_ENABLED", "false"); err != nil {
++		return E.Cause(err, "turn off NetBird metrics")
 +	}
 +	client, err := embed.New(embed.Options{
 +		// NetBird itself never selects another exit node, nor one while this one isn't offered or none is set.
@@ -595,7 +722,7 @@ index 0000000..6baa809
 +	var network netip.Prefix
 +	for p, peers := range e.local {
 +		if len(peers) == 0 && p.Contains(addr) {
-+			return nil // NetBird's own network: WireGuard has every peer's address on its own
++			return nil // NetBird's own network: a peer that isn't there gets nothing, and neither does the exit node
 +		}
 +		if p.Contains(addr) && (!network.IsValid() || p.Bits() > network.Bits()) {
 +			network = p
@@ -729,10 +856,10 @@ index 0000000..6baa809
 +}
 diff --git a/protocol/netbird/status.go b/protocol/netbird/status.go
 new file mode 100644
-index 0000000..7229adc
+index 0000000..e2f6bc8
 --- /dev/null
 +++ b/protocol/netbird/status.go
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,309 @@
 +package netbird
 +
 +import (
@@ -743,6 +870,8 @@ index 0000000..7229adc
 +	"strings"
 +	"sync"
 +	"time"
++
++	E "github.com/sagernet/sing/common/exceptions"
 +
 +	"github.com/netbirdio/netbird/client/embed"
 +)
@@ -773,6 +902,12 @@ index 0000000..7229adc
 +	e := current.endpoint
 +	current.Unlock()
 +	if e != nil {
++		// The new network's addresses first: with the interface's name unchanged nothing else has read them yet.
++		if e.platform != nil && e.platform.UsePlatformNetworkInterfaces() {
++			if err := e.network.UpdateInterfaces(); err != nil {
++				e.logger.Warn("list interfaces for NetBird: ", err)
++			}
++		}
 +		e.InterfaceUpdated(context.Background())
 +	}
 +}
@@ -781,8 +916,11 @@ index 0000000..7229adc
 +	// State is "off", "starting", "running" or "failed".
 +	State string `json:"state"`
 +	Error string `json:"error,omitempty"`
-+	IP    string `json:"ip,omitempty"`
-+	FQDN  string `json:"fqdn,omitempty"`
++	// NeedsLogin: the management server doesn't accept this device's key (its login expired, or it was removed there).
++	NeedsLogin bool   `json:"needs_login,omitempty"`
++	IP         string `json:"ip,omitempty"`
++	IPv6       string `json:"ipv6,omitempty"`
++	FQDN       string `json:"fqdn,omitempty"`
 +	// Network is the NetBird network this device is in (100.64.0.0/10 or a part of it).
 +	Network string `json:"network,omitempty"`
 +	// Routes are the networks behind routing peers that this device reaches.
@@ -790,18 +928,32 @@ index 0000000..7229adc
 +	Management bool       `json:"management"`
 +	Peers      []Peer     `json:"peers"`
 +	ExitNodes  []ExitNode `json:"exit_nodes"`
++	DNS        []DNSRoute `json:"dns"`
++}
++
++// DNSRoute: names ending in Names are answered by the first usable of Servers ("ip:port"). Without any it is a record
++// that NetBird answers itself (its DNS transport here): that name alone, or with "*." in front the names under it.
++type DNSRoute struct {
++	Names   string   `json:"names"`
++	Servers []string `json:"servers"`
 +}
 +
 +type Peer struct {
++	Key       string `json:"key"`
 +	FQDN      string `json:"fqdn"`
 +	IP        string `json:"ip"`
++	IPv6      string `json:"ipv6,omitempty"`
 +	Connected bool   `json:"connected"`
 +	Relayed   bool   `json:"relayed"`
++	// Handshake is when this device last heard from it, in Unix seconds; 0 when it hasn't yet.
++	Handshake int64 `json:"handshake,omitempty"`
++	// Exit: it serves an exit node.
++	Exit bool `json:"exit,omitempty"`
 +}
 +
 +type ExitNode struct {
 +	ID string `json:"id"`
-+	// Name is the routing peer's DNS name (the first one, when several serve it).
++	// Name is the routing peer's DNS name: a connected one's, when several serve it.
 +	Name     string `json:"name"`
 +	Selected bool   `json:"selected"`
 +	// Online: a routing peer that serves it is connected.
@@ -832,10 +984,14 @@ index 0000000..7229adc
 +		case retrying: // a network problem: tried again soon
 +			return Status{State: "starting", Error: startErr.Error()}
 +		default:
-+			return Status{State: "failed", Error: startErr.Error()}
++			// With a setup key the server judged that key; without one, this device.
++			return Status{State: "failed", Error: startErr.Error(), NeedsLogin: e.options.SetupKey == "" && refused(startErr)}
 +		}
 +	}
 +	if client.Exited() {
++		if client.NeedsLogin() {
++			return Status{State: "failed", Error: "the management server no longer accepts this phone", NeedsLogin: true}
++		}
 +		return Status{State: "failed", Error: "NetBird stopped. Connect again; if it keeps stopping, this phone may have been removed from your NetBird network"}
 +	}
 +	// Running only with the current engine's network map: while it reconnects NetBird clears what it reported, and
@@ -849,6 +1005,7 @@ index 0000000..7229adc
 +	s := Status{
 +		State:      "running",
 +		IP:         bareIP(full.LocalPeerState.IP),
++		IPv6:       bareIP(full.LocalPeerState.IPv6),
 +		FQDN:       strings.TrimSuffix(full.LocalPeerState.FQDN, "."),
 +		Management: full.ManagementState.Connected,
 +		Peers:      []Peer{},
@@ -872,7 +1029,16 @@ index 0000000..7229adc
 +		fqdn := strings.TrimSuffix(p.FQDN, ".")
 +		names[p.PubKey] = fqdn
 +		connected[p.PubKey] = p.ConnStatus == embed.PeerStatusConnected
-+		s.Peers = append(s.Peers, Peer{FQDN: fqdn, IP: bareIP(p.IP), Connected: p.ConnStatus == embed.PeerStatusConnected, Relayed: p.Relayed})
++		peer := Peer{Key: p.PubKey, FQDN: fqdn, IP: bareIP(p.IP), IPv6: bareIP(p.IPv6), Connected: connected[p.PubKey], Relayed: p.Relayed}
++		var at int64
++		if !p.LastWireguardHandshake.IsZero() {
++			at = p.LastWireguardHandshake.Unix()
++		}
++		peer.Handshake = e.lastHeard(p.PubKey, at)
++		s.Peers = append(s.Peers, peer)
++	}
++	if s.DNS, err = e.dnsRoutes(client, token); err != nil {
++		return Status{State: "starting"}
 +	}
 +	nodes, err := client.ExitNodes()
 +	// Read last, then the same engine with its map checked again: never a mix of two engines' state.
@@ -881,15 +1047,58 @@ index 0000000..7229adc
 +	}
 +	for _, n := range nodes {
 +		x := ExitNode{ID: n.ID, Selected: n.Selected}
-+		if len(n.Peers) > 0 {
-+			x.Name = names[n.Peers[0]]
-+		}
 +		for _, k := range n.Peers {
++			if x.Name == "" || connected[k] && !x.Online {
++				x.Name = names[k]
++			}
 +			x.Online = x.Online || connected[k]
++			for i := range s.Peers {
++				s.Peers[i].Exit = s.Peers[i].Exit || s.Peers[i].Key == k
++			}
 +		}
 +		s.ExitNodes = append(s.ExitNodes, x)
 +	}
 +	return s
++}
++
++// lastHeard remembers when a peer was heard from ([at], 0 for not in this connection) and returns the last time known.
++func (e *Endpoint) lastHeard(key string, at int64) int64 {
++	e.access.Lock()
++	defer e.access.Unlock()
++	if at == 0 {
++		return e.heard[key]
++	}
++	if e.heard == nil {
++		e.heard = map[string]int64{}
++	}
++	e.heard[key] = at
++	return at
++}
++
++// dnsRoutes reads the map [token] names once: the client copies all of it for every read.
++func (e *Endpoint) dnsRoutes(client *embed.Client, token any) ([]DNSRoute, error) {
++	e.access.Lock()
++	routes, cached := e.dnsCache, e.dnsToken == token
++	e.access.Unlock()
++	if cached {
++		return routes, nil
++	}
++	found, err := client.DNSRoutes()
++	if err != nil {
++		return nil, err
++	}
++	routes = []DNSRoute{}
++	for _, r := range found {
++		servers := []string{}
++		for _, a := range r.Servers {
++			servers = append(servers, a.String())
++		}
++		routes = append(routes, DNSRoute{Names: r.Domain, Servers: servers})
++	}
++	e.access.Lock()
++	e.dnsCache, e.dnsToken = routes, token
++	e.access.Unlock()
++	return routes, nil
 +}
 +
 +// hosts maps the DNS names of this device and its peers to their IPv4 addresses (the app looks names up for IPv4
@@ -940,4 +1149,23 @@ index 0000000..7229adc
 +func bareIP(s string) string {
 +	ip, _, _ := strings.Cut(s, "/")
 +	return ip
++}
++
++// Ping sends one echo request to a peer of the running endpoint and returns the answer's time.
++func Ping(ctx context.Context, address string) (time.Duration, error) {
++	addr, err := netip.ParseAddr(address)
++	if err != nil {
++		return 0, err
++	}
++	current.Lock()
++	e := current.endpoint
++	current.Unlock()
++	if e == nil {
++		return 0, E.New("NetBird is not running")
++	}
++	client, err := e.ready()
++	if err != nil {
++		return 0, err
++	}
++	return client.Ping(ctx, addr)
 +}

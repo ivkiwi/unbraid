@@ -12,12 +12,12 @@ PIN=36c518d82febfc36a2ce65ab5557ab14948e9afa
 git checkout -q -f $PIN && git clean -qfd
 [ "$(git rev-parse HEAD)" = $PIN ] || { echo "sing-box checkout is not v1.14.7"; exit 1; }
 git apply "$ROOT"/tools/sing-box-*.patch
-# go1.26.11: the latest Go 1.26 patch, with its security fixes (sing-box 1.14.7 is built with Go 1.26.11 upstream).
+# go1.26.12: the latest Go 1.26 patch, with its security fixes (sing-box 1.14.7 is built with Go 1.26.11 upstream).
 # The pinned gomobile and gobind are installed into a private folder that is first on PATH, so neither a custom
 # GOBIN nor an older copy in GOPATH or elsewhere on PATH can be picked up instead.
 BIN="$WORK/bin"
 rm -rf "$BIN" && mkdir -p "$BIN"
-export GOTOOLCHAIN=go1.26.11 GOBIN="$BIN" PATH="$BIN:$PATH"
+export GOTOOLCHAIN=go1.26.12 GOBIN="$BIN" PATH="$BIN:$PATH"
 # Use Proton's SRP implementation for the Android sign-in proof.
 go mod edit -require github.com/ProtonMail/go-srp@v0.0.7
 go mod download github.com/ProtonMail/go-srp@v0.0.7
@@ -52,15 +52,18 @@ NB_PIN=499a86f4bc4795310ead5f06ecd5907e585acef4
 [ "$(git -C "$WORK/netbird" rev-parse HEAD)" = $NB_PIN ] || git -C "$WORK/netbird" fetch -q --depth 1 origin tag v0.83.1
 git -C "$WORK/netbird" checkout -q -f $NB_PIN && git -C "$WORK/netbird" clean -qfd
 [ "$(git -C "$WORK/netbird" rev-parse HEAD)" = $NB_PIN ] || { echo "netbird checkout is not v0.83.1"; exit 1; }
-git -C "$WORK/netbird" apply "$ROOT"/tools/netbird-*.patch
+git -C "$WORK/netbird" apply "$ROOT/tools/netbird-embed.patch"
 # Relative: an absolute path would end up in the built engine and differ between machines.
-# The circl fork is NetBird's (its Rosenpass needs it) and replaces circl for the whole engine, IVPN's Kyber-1024 too:
-# the same Round 3 Kyber, but from before circl's KyberSlash fix (a division by q when compressing takes variable time).
-# Each IVPN key pair decapsulates once, at a sign-in or a key change.
+# NetBird's Rosenpass needs an old fork of circl that would replace circl for the whole engine, IVPN's Kyber-1024 too.
+# Nothing here turns Rosenpass on, so the patch leaves it out and circl stays sing-box's.
 go mod edit -replace github.com/netbirdio/netbird=../netbird \
-  -replace github.com/cloudflare/circl=codeberg.org/cunicu/circl@v0.0.0-20230801113412-fec58fc7b5f6 \
   -replace github.com/mailru/easyjson=github.com/netbirdio/easyjson@v0.9.0
 go get github.com/netbirdio/netbird@v0.83.1 github.com/libdns/route53@v1.6.3
+# NetBird's own fork of wireguard-go, apart from sing-box's.
+patch_dependency github.com/netbirdio/wireguard-go netbird-wireguard-go
+# Releases with security fixes for code the engine can reach (govulncheck). pion/dtls v2 has none.
+go get github.com/pkg/sftp@v1.13.13 github.com/pion/dtls/v3@v3.1.14 github.com/pion/stun/v3@v3.1.5 golang.org/x/net@v0.64.0 \
+  google.golang.org/grpc@v1.83.2 github.com/andybalholm/brotli@v1.2.7 github.com/klauspost/compress@v1.20.2
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk} ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/28.2.13676358}
 # gomobile needs a JDK; Android Studio ships one.
 export JAVA_HOME=${JAVA_HOME:-"/Applications/Android Studio.app/Contents/jbr/Contents/Home"}
@@ -108,7 +111,7 @@ OUT="$ROOT/app/libs/libbox.new.aar" # gomobile insists on the .aar suffix
 # Go marks freed heap pages for lazy release on Android. Use madvdontneed=1 so Android
 # stops counting them immediately instead of showing a huge app after heavy traffic until memory pressure.
 "$BIN/gomobile" bind -o "$OUT" -target android/arm64 -androidapi 33 -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
-  -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.7 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1,madvdontneed=1 $PROTO -checklinkname=0 -s -w -buildid=" \
+  -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.7 -X github.com/netbirdio/netbird/version.version=0.83.1 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1,madvdontneed=1 $PROTO -checklinkname=0 -s -w -buildid=" \
   -tags "$TAGS" ./experimental/libbox
 # The NDK's start-up object (crtbegin_so.o) carries the label of the compiler that built that NDK, and the macOS and
 # Linux NDKs differ in it, so the same source gave a different libbox.so on each. Drop that label (.comment, unused at
