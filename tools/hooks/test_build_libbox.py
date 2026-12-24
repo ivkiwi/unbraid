@@ -21,7 +21,7 @@ class GoDefaults(unittest.TestCase):
 
     def test_tailnet_list_is_not_stored(self):
         with open(SCRIPT) as script:
-            tags = next(line for line in script if line.lstrip().startswith("-tags ")).split()[1].split(",")
+            tags = next(line for line in script if line.startswith("TAGS=")).strip().split("=", 1)[1].split(",")
         self.assertIn("ts_omit_cachenetmap", tags)
 
     def test_installed_defaults(self):
