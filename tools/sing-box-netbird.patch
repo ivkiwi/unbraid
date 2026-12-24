@@ -198,10 +198,10 @@ index 0000000..ceb90dd
 +}
 diff --git a/protocol/netbird/dns_test.go b/protocol/netbird/dns_test.go
 new file mode 100644
-index 0000000..b7e84b8
+index 0000000..056f606
 --- /dev/null
 +++ b/protocol/netbird/dns_test.go
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,75 @@
 +package netbird
 +
 +import (
@@ -263,13 +263,14 @@ index 0000000..b7e84b8
 +func TestCheck(t *testing.T) {
 +	e := &Endpoint{options: option.NetbirdEndpointOptions{ExitNode: "A"}, local: map[netip.Prefix][]string{
 +		netip.MustParsePrefix("100.101.0.0/16"):  nil,
++		netip.MustParsePrefix("100.101.7.0/24"):  {"down"},
 +		netip.MustParsePrefix("192.168.0.0/16"):  {"up"},
 +		netip.MustParsePrefix("192.168.77.0/24"): {"down"},
 +		netip.MustParsePrefix("10.1.0.0/24"):     {"down", "up"},
 +	}}
 +	for _, exitOK := range []bool{true, false} {
 +		e.exitOK = exitOK
-+		for ip, want := range map[string]bool{"100.101.0.9": true, "192.168.1.1": true, "192.168.77.53": false, "10.1.0.5": true, "9.9.9.9": exitOK} {
++		for ip, want := range map[string]bool{"100.101.0.9": true, "100.101.7.9": true, "192.168.1.1": true, "192.168.77.53": false, "10.1.0.5": true, "9.9.9.9": exitOK} {
 +			if err := e.check(netip.MustParseAddr(ip), func(key string) bool { return key == "up" }); (err == nil) != want {
 +				t.Errorf("exit in use %v, %s: %v", exitOK, ip, err)
 +			}
@@ -278,10 +279,10 @@ index 0000000..b7e84b8
 +}
 diff --git a/protocol/netbird/endpoint.go b/protocol/netbird/endpoint.go
 new file mode 100644
-index 0000000..e5b1830
+index 0000000..6baa809
 --- /dev/null
 +++ b/protocol/netbird/endpoint.go
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,444 @@
 +// Package netbird runs NetBird's embeddable client (userspace network stack) as a sing-box endpoint: connections
 +// sent to it go to NetBird peers, their routed networks, or the selected exit node.
 +package netbird
@@ -592,13 +593,16 @@ index 0000000..e5b1830
 +	e.access.Lock()
 +	defer e.access.Unlock()
 +	var network netip.Prefix
-+	for p := range e.local {
++	for p, peers := range e.local {
++		if len(peers) == 0 && p.Contains(addr) {
++			return nil // NetBird's own network: WireGuard has every peer's address on its own
++		}
 +		if p.Contains(addr) && (!network.IsValid() || p.Bits() > network.Bits()) {
 +			network = p
 +		}
 +	}
 +	if network.IsValid() {
-+		if peers := e.local[network]; len(peers) > 0 && !slices.ContainsFunc(peers, routable) {
++		if !slices.ContainsFunc(e.local[network], routable) {
 +			return E.New("no NetBird routing peer for ", network, " is connected yet")
 +		}
 +		return nil
