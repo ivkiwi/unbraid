@@ -955,6 +955,9 @@ object Compiler {
     /** Whether IPv4 address [ip] lies in the home WireGuard networks of [s], as the rules have them. */
     internal fun inHomeWg(s: Setup, ip: String) = s.home.wg?.let(::homeCidrs).orEmpty().any { within(ip, it) }
 
+    /** Whether IPv4 address [ip] lies in the NetBird networks [i] routes to NetBird, ahead of the tailnet's range. */
+    internal fun inNetbird(i: Input, ip: String) = i.setup.netbird && i.setup.home.netbird && nbUsed(i.nbNetworks, emptyList()).first.any { within(ip, it) }
+
     /**
      * The home tunnel that reaches DNS server [d], or null when it is out on the internet: the home WireGuard tunnel,
      * NetBird or the tailnet for an address inside it, NetBird or the tailnet for a name their DNS answers ([nbNames],
