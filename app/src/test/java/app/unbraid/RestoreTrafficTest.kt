@@ -484,6 +484,29 @@ class RestoreTrafficTest {
         assertTrue(RestoreTraffic.notes(here, out).toString(), RestoreTraffic.notes(here, out).none { "lookups" in it })
     }
 
+    @Test fun aNetBirdExitBlockedByItsViaDoesntHideAMoveOnAnotherRoute() {
+        fun on(id: String): Setup {
+            val s = Setup(routes = listOf(Route("w", wg = wg(1)), Route("a", nbExit = "exit-a", via = "w"), Route(id, nbExit = "exit-$id")),
+                defaultRoute = DIRECT, apps = mapOf("org.a" to "a", "org.b" to id))
+            return Backup.read(Backup.export(s, "3.9.0", 0)).setup
+        }
+        val said = notes(on("b"), on("c"))
+        assertTrue(said.toString(), "1 app exits through another NetBird device: exit-c instead of exit-b." in said)
+        assertFalse(said.toString(), RestoreTraffic.UNKNOWN in said)
+    }
+
+    @Test fun aNetBirdExitOnAnotherPhonesRouteIsSaidApartFromTailscale() {
+        fun on(id: String, exit: String, ts: String) = Setup(
+            routes = listOf(Route(id, nbExit = exit, nbName = "box"), Route("t$id", tsExit = ts)),
+            defaultRoute = id, sites = mapOf("a.example" to id), apps = mapOf("org.a" to "t$id"))
+        val here = on("a", "exit-home", "100.101.102.103")
+        val next = on("b", "exit-office", "100.101.102.104")
+        assertEquals(listOf("The default route and 1 website exit through another NetBird device: exit-office instead of exit-home.",
+            "1 app exits through another Tailscale device: 100.101.102.104 instead of 100.101.102.103."),
+            notes(here, next).filter { "device:" in it })
+        assertTrue(notes(here, on("b", "exit-home", "100.101.102.103")).none { "device:" in it })
+    }
+
     /** Two phones' own Tailscale routes have their own ids: what used one device and will use another is still said. */
     @Test fun aTailscaleExitOnAnotherPhonesRouteIsSaid() {
         val nas = Route("t", tsExit = "100.101.102.103", tsName = "nas")
