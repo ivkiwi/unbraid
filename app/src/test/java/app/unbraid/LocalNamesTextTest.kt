@@ -114,6 +114,8 @@ class LocalNamesTextTest {
     }
 
     @Test fun theEditSheetSaysWhyNamesEndingInThisWontResolve() {
+        val sheet = java.io.File("src/main/java/app/unbraid/ui/LocalNames.kt").readText().substringAfter("fun EditRuleSheet(")
+        assertTrue("DnsRules.canonical(names)?.let { tunnelNote(via, it, setup, vpn) }" in sheet)
         assertNull(tunnelNote("ts", "lan", tsHome, on))
         assertEquals(
             "Tailscale is off. Names ending in office won't resolve until it is on again.",
