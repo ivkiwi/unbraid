@@ -1520,7 +1520,8 @@ private fun Go(size: Int, color: Color, text: String, label: String, preparing: 
 private fun History(v: View, go: (String?) -> Unit, from: String? = null) {
     val tests by produceState(emptyList<Stats.Test>()) { value = withContext(Dispatchers.IO) { Stats.read { Stats.tests() }.orEmpty() } }
     val f = DateTimeFormatter.ofPattern("d MMM · HH:mm", locale())
-    Section("history", "${tests.count { it.exit != SpeedTest.ALL }} tests", "History", back = { go(from?.let { "speed:$it" } ?: "speed") }) {
+    val count = tests.count { it.exit != SpeedTest.ALL }
+    Section("history", if (count == 1) "1 test" else "$count tests", "History", back = { go(from?.let { "speed:$it" } ?: "speed") }) {
         // A combined run is one row with its exits listed under it; their own rows aren't repeated.
         val shown = tests.filter { it.grp == 0L || it.exit == SpeedTest.ALL }
         val best = historyBest(tests)
