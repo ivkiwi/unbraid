@@ -2,6 +2,7 @@ package app.unbraid
 
 import app.unbraid.data.TsDnsRoute
 import app.unbraid.data.TsDnsServer
+import app.unbraid.vpn.NbReloads
 import app.unbraid.vpn.NbSignIn
 import app.unbraid.vpn.NbStatus
 import org.junit.Assert.assertEquals
@@ -20,6 +21,17 @@ class NbStatusTest {
         assertEquals("netbird.cloud", s.domain)
         assertEquals(listOf("box", "exit-2"), s.exitNodes.map { it.label })
         assertEquals(listOf(true, false), s.exitNodes.map { it.online }) // an engine before this field: not known online
+    }
+
+    @Test fun newNetworksNeverWaitForAnotherTry() {
+        val reloads = NbReloads()
+        fun map(n: Int) = NbStatus("running", routes = (1..n).map { "192.168.$it.0/24" }).networks
+        for (n in 1..4) assertTrue(reloads.due(map(n - 1), map(n), n * 5_000L))
+        for (n in 1..3) assertTrue(reloads.due(map(4), map(4), 20_000L + n * 5_000L))
+        assertFalse(reloads.due(map(4), map(4), 40_000L))
+        assertTrue(reloads.due(map(4), map(5), 45_000L))
+        assertFalse(reloads.due(map(5), map(5), 50_000L))
+        assertTrue(reloads.due(map(5), map(5), 85_000L))
     }
 
     @Test fun aFailedStartKeepsItsError() {

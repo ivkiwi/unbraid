@@ -8,6 +8,21 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+/** A changed network may still go to the local LAN: apply it at once. Limit retries of the same networks to three a minute. */
+internal class NbReloads {
+    private val asked = ArrayDeque<Long>()
+
+    fun due(before: Compiler.NbNets, reported: Compiler.NbNets, now: Long): Boolean {
+        if (Compiler.nbUsed(before) != Compiler.nbUsed(reported)) return true
+        if (asked.size == 3) {
+            if (now - asked.first() < 60_000L) return false
+            asked.removeFirst()
+        }
+        asked += now
+        return true
+    }
+}
+
 /** The built-in NetBird client as the engine reports it (`Libbox.netbirdStatus()`). */
 @Serializable
 data class NbStatus(
