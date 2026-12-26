@@ -504,6 +504,17 @@ class RestoreTrafficTest {
         assertEquals(emptyList<String>(), said(on(nas, sites = inside).copy(home = hs), on(box, sites = inside.mapValues { "u" }).copy(home = hs)))
     }
 
+    @Test fun oneExitForManyWebsitesIsLookedUpOncePerSetup() {
+        val sites = (0 until 128).associate { "s$it.example" to "t" }
+        var scans = 0
+        val counted = object : Map<String, String> by sites {
+            override fun containsValue(value: String): Boolean { scans++; return sites.containsValue(value) }
+        }
+        val here = Setup(routes = listOf(nl, m1, Route("t", tsExit = "100.101.102.103")), defaultRoute = DIRECT, sites = counted)
+        RestoreTraffic.check(here, here, budget = RestoreTraffic.Budget(0))
+        assertTrue("$scans website scans", scans <= 10 * here.routes.size)
+    }
+
     /** Nothing is said where the two may be one device, or where the traffic doesn't go from one device to another. */
     @Test fun oneTailscaleDeviceOnTwoRouteIdsIsNotSaid() {
         fun on(id: String, exit: String, name: String? = null) = base.copy(routes = base.routes + Route(id, tsExit = exit, tsName = name), apps = mapOf("org.a" to id))

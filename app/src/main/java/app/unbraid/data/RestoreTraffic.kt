@@ -983,12 +983,20 @@ object RestoreTraffic {
      * A missed case is better than a wrong one: only two addresses, or two names, that can't be one device count.
      */
     private fun movedExit(current: Setup, next: Setup, kin: (String) -> Set<String>): String? {
-        // The route [id] names, when it is the one Tailscale device the setup's active routes go out through.
-        fun exit(s: Setup, id: String) = s.route(id)?.takeIf { r -> r.via == null && r.tsExit != null && s.activeRoutes.mapNotNull { it.tsExit }.distinct() == listOf(r.tsExit) }
+        // Find the one active exit once per setup, not once per app and website.
+        fun exits(s: Setup): Map<String, Route> {
+            val active = s.activeRoutes.filter { it.tsExit != null }
+            if (active.map { it.tsExit }.distinct().size != 1) return emptyMap()
+            return active.filter { it.via == null }.associateBy { it.id }
+        }
+        val before = exits(current)
+        val after = exits(next)
+        if (before.isEmpty() || after.isEmpty()) return null
         fun moved(a: String, b: String): Pair<Route, Route>? {
-            val was = exit(current, a) ?: return null
-            val now = exit(next, b) ?: return null
-            return (was to now).takeIf { a != b && otherDevice(was.tsExit!!, now.tsExit!!) }
+            if (a == b) return null
+            val was = before[a] ?: return null
+            val now = after[b] ?: return null
+            return (was to now).takeIf { otherDevice(was.tsExit!!, now.tsExit!!) }
         }
         val default = moved(current.defaultRoute, next.defaultRoute)
         // Apps with an entry of their own in either setup. One sharing its Android identity with an app on another route is left out.
