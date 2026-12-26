@@ -201,7 +201,8 @@ fun rememberTsLogin(controlUrl: String?, netbird: Boolean = false): (String) -> 
                 }
             } }
         }, { cutOff = null }) {
-            Text("It goes through your ${if (netbird) "NetBird" else "Tailscale"} exit node, which doesn't work until you sign in. Until then, for ten minutes at most, this browser uses your normal connection and your own IP address, except for websites and local names with a rule of their own.")
+            if (netbird) Text("Your NetBird exit node doesn't work until you sign in. Until then, for ten minutes at most, this browser uses your normal connection and your own IP address. Websites and local names keep their rules. For every app, connections to the sign-in host and the NetBird server that would use this exit go directly, even on a website's own rule. Block still applies.")
+            else Text("It goes through your Tailscale exit node, which doesn't work until you sign in. Until then, for ten minutes at most, this browser uses your normal connection and your own IP address, except for websites and local names with a rule of their own.")
         }
     }
     if (failed) Prompt("Sign-in page not opened", "OK", { failed = false }, { failed = false }) {
