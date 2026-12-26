@@ -295,6 +295,13 @@ internal fun staleNotice(name: String) = "An old device of this phone may still 
 
 private val Setup.tsRoutes get() = routes.filter { it.tsExit != null }.map { it.id }.toSet()
 
+/** The route an app or a default will use when picking a Tailscale exit. */
+internal fun Setup.reusedTsExit(ip: String, draft: String?): Route? {
+    if (draft == null) return routes.firstOrNull { it.tsExit != null }
+    val own = profiles.firstOrNull { it.name == draft }?.own.orEmpty()
+    return routes.firstOrNull { it.tsExit == ip } ?: routes.firstOrNull { it.tsExit != null && it.id in own }
+}
+
 /** [s] without Tailscale: its exit routes gone, their apps on the default. */
 internal fun withoutTailscale(s: Setup) = s.without(s.tsRoutes).copy(sites = s.sites - s.sites.filterValues { it in s.tsRoutes }.keys, home = s.home.copy(tailscale = false, tsAuthKey = null, tsDns = null))
 
@@ -1456,7 +1463,7 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
     fun addTsExit(target: String, ip: String, name: String? = null): Boolean {
         if (tsLock(ip) != null) return false
         draft?.let { d -> draftTsExit(d, target, ip, name); return true }
-        val old = setup.value.routes.firstOrNull { it.tsExit != null }
+        val old = setup.value.reusedTsExit(ip, null)
         store.edit { s -> s.copy(routes = s.routes.map { if (it.tsExit != null) it.copy(tsExit = ip, tsName = name) else it }) }
         val t = setup.value.route(target)
         when {
@@ -1639,12 +1646,10 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
      */
     private fun draftTsExit(d: String, target: String, ip: String, name: String?) {
         val s = setup.value
-        val own = s.profiles.firstOrNull { it.name == d }?.own.orEmpty()
         // Replaces the route's whole source (a saved server's config goes), in place.
         val via = { id: String -> addImported(id) { it.copy(tsExit = ip, tsName = name) } }
         val id = s.route(target)?.id?.also { via(it) }
-            ?: s.routes.firstOrNull { it.tsExit == ip }?.id
-            ?: s.routes.firstOrNull { it.tsExit != null && it.id in own }?.id?.let(::ownRoute)?.also { via(it) }
+            ?: s.reusedTsExit(ip, d)?.let { if (it.tsExit == ip) it.id else ownRoute(it.id).also { id -> via(id) } }
             ?: addImported(target) { it.copy(tsExit = ip, tsName = name) }
         // Read again: a route copied above is the profile's now, the original no longer.
         val now = setup.value
