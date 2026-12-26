@@ -107,6 +107,16 @@ class ScreensWiringTest {
         assertTrue(src("MainActivity.kt").contains("appsState.SaveableStateProvider(Tab.Apps.name) { AppsScreen("))
     }
 
+    @Test fun appSearchLeavesRoomForMatchesAboveTheKeyboard() {
+        val apps = src("ui/AppsScreen.kt")
+        assertTrue(apps.contains("val typing = scrollControls && !sites && WindowInsets.isImeVisible"))
+        assertTrue(apps.contains("if (typing) list.scrollToItem(0)"))
+        assertTrue(apps.contains("title = if (typing) \"\" else \"Apps\""))
+        assertTrue(src("ui/Components.kt").contains("if (title.isNotEmpty()) Row("))
+        assertTrue(apps.contains("if (!typing) AppsOrSites("))
+        assertTrue(apps.contains("if (scrollControls && !typing) listControls()"))
+    }
+
     /** Tailscale's exit address isn't taken while a speed test has it leave by another node, nor counted as a try. */
     @Test fun exitCheckWaitsForATailscaleTest() {
         val ui = src("ui/Ui.kt")
