@@ -1269,6 +1269,245 @@ index fef35fd..84677e3 100644
  	resolver := d.resolver
  	if resolver == nil {
  		resolver = net.DefaultResolver
+diff --git a/client/internal/dns/local/local.go b/client/internal/dns/local/local.go
+index 84677e3..442df29 100644
+--- a/client/internal/dns/local/local.go
++++ b/client/internal/dns/local/local.go
+@@ -254,11 +254,7 @@ func (d *Resolver) hasRecordsForDomain(domainName domain.Domain, qType uint16) b
+ 	d.mu.RLock()
+ 	defer d.mu.RUnlock()
+ 
+-	_, exists := d.domains[domainName]
+-	if !exists && supportsWildcard(qType) {
+-		testWild := transformDomainToWildcard(string(domainName))
+-		_, exists = d.domains[domain.Domain(testWild)]
+-	}
++	_, exists := d.domains[domain.Domain(d.recordName(string(domainName), qType))]
+ 	return exists
+ }
+ 
+@@ -282,17 +278,9 @@ type lookupResult struct {
+ // lookupRecords fetches *all* DNS records matching the first question in r.
+ func (d *Resolver) lookupRecords(logger *log.Entry, question dns.Question) lookupResult {
+ 	d.mu.RLock()
+-	records, found := d.records[question]
+-	usingWildcard := false
+-	wildQuestion := transformToWildcard(question)
+-	// RFC 4592 section 2.2.1: wildcard only matches if the name does NOT exist in the zone.
+-	// If the domain exists with any record type, return NODATA instead of wildcard match.
+-	if !found && supportsWildcard(question.Qtype) {
+-		if _, domainExists := d.domains[domain.Domain(question.Name)]; !domainExists {
+-			records, found = d.records[wildQuestion]
+-			usingWildcard = found
+-		}
+-	}
++	q := question
++	q.Name = d.recordName(question.Name, question.Qtype)
++	records, found := d.records[q]
+ 
+ 	if !found {
+ 		d.mu.RUnlock()
+@@ -314,10 +302,6 @@ func (d *Resolver) lookupRecords(logger *log.Entry, question dns.Question) looku
+ 	// if there's more than one record, rotate them (round-robin)
+ 	if len(recordsCopy) > 1 {
+ 		d.mu.Lock()
+-		q := question
+-		if usingWildcard {
+-			q = wildQuestion
+-		}
+ 		records = d.records[q]
+ 		if len(records) > 1 {
+ 			first := records[0]
+@@ -327,23 +311,32 @@ func (d *Resolver) lookupRecords(logger *log.Entry, question dns.Question) looku
+ 		d.mu.Unlock()
+ 	}
+ 
+-	if usingWildcard {
+-		return responseFromWildRecords(question.Name, wildQuestion.Name, recordsCopy)
++	if q.Name != question.Name {
++		return responseFromWildRecords(question.Name, q.Name, recordsCopy)
+ 	}
+ 
+ 	return lookupResult{records: recordsCopy, rcode: dns.RcodeSuccess}
+ }
+ 
+-func transformToWildcard(question dns.Question) dns.Question {
+-	wildQuestion := question
+-	wildQuestion.Name = transformDomainToWildcard(wildQuestion.Name)
+-	return wildQuestion
+-}
+-
+-func transformDomainToWildcard(domain string) string {
+-	s := strings.Split(domain, ".")
+-	s[0] = "*"
+-	return strings.Join(s, ".")
++// Only the wildcard just below the closest existing name can answer (RFC 4592).
++// Caller holds d.mu.
++func (d *Resolver) recordName(name string, qtype uint16) string {
++	if !supportsWildcard(qtype) {
++		return name
++	}
++	for part := name; part != ""; {
++		if _, ok := d.domains[domain.Domain(part)]; ok {
++			break
++		}
++		if _, ok := d.zones[domain.Domain(part)]; ok {
++			break
++		}
++		_, part, _ = strings.Cut(part, ".")
++		if _, ok := d.domains[domain.Domain("*."+part)]; ok {
++			return "*." + part
++		}
++	}
++	return name
+ }
+ 
+ func supportsWildcard(queryType uint16) bool {
+@@ -369,14 +362,7 @@ func (d *Resolver) lookupCNAMEChain(logger *log.Entry, cnameQuestion dns.Questio
+ 	var chain []dns.RR
+ 
+ 	for range maxDepth {
+-		cnameRecords := d.getRecords(cnameQuestion)
+-		if len(cnameRecords) == 0 && supportsWildcard(targetType) {
+-			wildQuestion := transformToWildcard(cnameQuestion)
+-			if wildRecords := d.getRecords(wildQuestion); len(wildRecords) > 0 {
+-				cnameRecords = responseFromWildRecords(cnameQuestion.Name, wildQuestion.Name, wildRecords).records
+-			}
+-		}
+-
++		cnameRecords := d.getRecords(cnameQuestion, targetType)
+ 		if len(cnameRecords) == 0 {
+ 			break
+ 		}
+@@ -433,12 +419,12 @@ func (d *Resolver) buildChainResult(chain []dns.RR, target lookupResult) lookupR
+ // resolveCNAMETarget attempts to resolve a CNAME target name.
+ // Returns rcode=-1 to signal "keep following the chain".
+ func (d *Resolver) resolveCNAMETarget(logger *log.Entry, targetName string, targetType uint16, qclass uint16) lookupResult {
+-	if records := d.getRecords(dns.Question{Name: targetName, Qtype: targetType, Qclass: qclass}); len(records) > 0 {
++	if records := d.getRecords(dns.Question{Name: targetName, Qtype: targetType, Qclass: qclass}, targetType); len(records) > 0 {
+ 		return lookupResult{records: records, rcode: dns.RcodeSuccess}
+ 	}
+ 
+ 	// another CNAME, keep following
+-	if d.hasRecord(dns.Question{Name: targetName, Qtype: dns.TypeCNAME, Qclass: qclass}) {
++	if len(d.getRecords(dns.Question{Name: targetName, Qtype: dns.TypeCNAME, Qclass: qclass}, targetType)) > 0 {
+ 		return lookupResult{rcode: -1}
+ 	}
+ 
+@@ -455,19 +441,17 @@ func (d *Resolver) resolveCNAMETarget(logger *log.Entry, targetName string, targ
+ 	return d.resolveExternal(logger, targetName, targetType)
+ }
+ 
+-func (d *Resolver) getRecords(q dns.Question) []dns.RR {
++func (d *Resolver) getRecords(q dns.Question, targetType uint16) []dns.RR {
+ 	d.mu.RLock()
+ 	defer d.mu.RUnlock()
++	name := q.Name
++	q.Name = d.recordName(name, targetType)
++	if q.Name != name {
++		return responseFromWildRecords(name, q.Name, d.records[q]).records
++	}
+ 	return d.records[q]
+ }
+ 
+-func (d *Resolver) hasRecord(q dns.Question) bool {
+-	d.mu.RLock()
+-	defer d.mu.RUnlock()
+-	_, ok := d.records[q]
+-	return ok
+-}
+-
+ // resolveExternal resolves a domain name using the system resolver.
+ // This is used to resolve CNAME targets that point outside our local zone,
+ // which is required for musl libc compatibility (musl expects complete answers).
+@@ -676,7 +660,14 @@ func (d *Resolver) registerRecord(record nbdns.SimpleRecord) error {
+ 	}
+ 
+ 	d.records[q] = append(d.records[q], rr)
+-	d.domains[domain.Domain(q.Name)] = struct{}{}
++	// A name with children also stops a wildcard higher up.
++	for name := q.Name; name != ""; {
++		d.domains[domain.Domain(name)] = struct{}{}
++		_, name, _ = strings.Cut(name, ".")
++		if _, ok := d.zones[domain.Domain(name)]; ok {
++			break
++		}
++	}
+ 
+ 	return nil
+ }
+diff --git a/client/internal/dns/local/local_test.go b/client/internal/dns/local/local_test.go
+index 89e896c..7c5f2fe 100644
+--- a/client/internal/dns/local/local_test.go
++++ b/client/internal/dns/local/local_test.go
+@@ -1543,14 +1543,14 @@ func TestLocalResolver_WildcardCNAME(t *testing.T) {
+ 			},
+ 		}})
+ 
+-		// Query with multi-level subdomain - wildcard should only match first label
+-		// Standard DNS wildcards only match a single label, so sub.domain.example.com
+-		// should NOT match *.example.com - this tests current implementation behavior
+ 		msg := new(dns.Msg).SetQuestion("sub.domain.example.com.", dns.TypeA)
+ 		var resp *dns.Msg
+ 		resolver.ServeDNS(&test.MockResponseWriter{WriteMsgFunc: func(m *dns.Msg) error { resp = m; return nil }}, msg)
+ 
+ 		require.NotNil(t, resp)
++		require.Len(t, resp.Answer, 2)
++		assert.Equal(t, "sub.domain.example.com.", resp.Answer[0].Header().Name)
++		assert.Equal(t, "10.0.0.1", resp.Answer[1].(*dns.A).A.String())
+ 	})
+ 
+ 	t.Run("wildcard CNAME NODATA when target has no matching type", func(t *testing.T) {
+@@ -1906,7 +1906,7 @@ func TestLocalResolver_WildcardAandAAAA(t *testing.T) {
+ 		require.Len(t, resp.Answer, 1)
+ 	})
+ 
+-	t.Run("wildcard does not match multi-level subdomain", func(t *testing.T) {
++	t.Run("wildcard matches multi-level subdomain", func(t *testing.T) {
+ 		resolver := NewResolver()
+ 
+ 		resolver.Update([]nbdns.CustomZone{{
+@@ -1916,15 +1916,36 @@ func TestLocalResolver_WildcardAandAAAA(t *testing.T) {
+ 			},
+ 		}})
+ 
+-		// *.example.com should NOT match sub.domain.example.com (standard DNS behavior)
+ 		msg := new(dns.Msg).SetQuestion("sub.domain.example.com.", dns.TypeA)
+ 		var resp *dns.Msg
+ 		resolver.ServeDNS(&test.MockResponseWriter{WriteMsgFunc: func(m *dns.Msg) error { resp = m; return nil }}, msg)
+ 
+ 		require.NotNil(t, resp)
+-		// This depends on implementation - standard DNS wildcards only match single label
+-		// Current implementation replaces first label with *, so it WOULD match
+-		// This test documents the current behavior
++		require.Len(t, resp.Answer, 1)
++		assert.Equal(t, "sub.domain.example.com.", resp.Answer[0].Header().Name)
++		assert.Equal(t, "10.0.0.1", resp.Answer[0].(*dns.A).A.String())
++	})
++
++	t.Run("wildcard at the end of a CNAME", func(t *testing.T) {
++		resolver := NewResolver()
++		resolver.Update([]nbdns.CustomZone{{Domain: "example.com.", Records: []nbdns.SimpleRecord{
++			{Name: "*.dev.example.com.", Type: int(dns.TypeA), Class: nbdns.DefaultClass, TTL: 60, RData: "10.0.0.2"},
++			{Name: "site.example.com.", Type: int(dns.TypeCNAME), Class: nbdns.DefaultClass, TTL: 60, RData: "one.dev.example.com."},
++			{Name: "mail.dev.example.com.", Type: int(dns.TypeTXT), Class: nbdns.DefaultClass, TTL: 60, RData: "mail"},
++			{Name: "one.lab.dev.example.com.", Type: int(dns.TypeA), Class: nbdns.DefaultClass, TTL: 60, RData: "10.0.0.3"},
++		}}})
++		ask := func(name string) *dns.Msg {
++			var resp *dns.Msg
++			resolver.ServeDNS(&test.MockResponseWriter{WriteMsgFunc: func(m *dns.Msg) error { resp = m; return nil }}, new(dns.Msg).SetQuestion(name, dns.TypeA))
++			return resp
++		}
++		site := ask("site.example.com.")
++		require.Len(t, site.Answer, 2)
++		require.Equal(t, "one.dev.example.com.", site.Answer[1].Header().Name)
++		require.Equal(t, "10.0.0.2", site.Answer[1].(*dns.A).A.String())
++		require.Empty(t, ask("mail.dev.example.com.").Answer)
++		require.Equal(t, dns.RcodeNameError, ask("child.mail.dev.example.com.").Rcode)
++		require.Equal(t, dns.RcodeNameError, ask("two.lab.dev.example.com.").Rcode)
+ 	})
+ 
+ 	t.Run("wildcard with existing domain but different type returns NODATA", func(t *testing.T) {
 diff --git a/client/internal/dns/local_answer_test.go b/client/internal/dns/local_answer_test.go
 new file mode 100644
 index 0000000..4c46a4f
