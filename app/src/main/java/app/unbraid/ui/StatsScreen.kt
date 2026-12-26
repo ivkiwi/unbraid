@@ -1248,7 +1248,7 @@ private fun SpeedAll(v: View, exits: List<Ex>, nodes: List<Ex>, setup: app.unbra
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Go(150, Ink.text, "AGAIN", "Test all routes together again", bloom = done) { if (Unbraid.store.mlabConsent) begin() else asking = true }
                 }
-                Text(if (done) "Combined throughput on this phone. " + (if (setup.prefs.stats) "Saved: each route as a test marked \"with ${ran(legs) - 1} others\", and one History row." else "Not saved: statistics are off.") else "",
+                Text(if (done) "Combined throughput on this phone. " + (if (setup.prefs.stats) "Saved: each route as a test marked \"with ${ok - 1} ${if (ok == 2) "other" else "others"}\", and one History row." else "Not saved: statistics are off.") else "",
                     style = Type.caption.copy(fontSize = 12.sp), color = Ink.dim, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp), textAlign = TextAlign.Center)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { LinkButton(Icons.history, "History", history) }
             }
@@ -1349,8 +1349,6 @@ private fun TestProgress(elapsedMs: Long, color: Color, status: String) {
         Secondary("Cancel", { SpeedTest.cancel() }, color = Ink.text)
     }
 }
-
-private fun ran(legs: List<SpeedTest.Leg>) = legs.count { it.error == null }
 
 /** A finished run's exits: download, upload and ping with the M-Lab server each used; one that stopped, in red. */
 @Composable
