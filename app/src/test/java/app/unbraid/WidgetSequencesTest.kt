@@ -74,6 +74,11 @@ class WidgetSequencesTest {
         assertFalse(src.contains("setOnClickPendingIntent(R.id.profile,"))
     }
 
+    @Test fun theBoardReadsTheDotWithEachRoute() {
+        val src = File("src/main/java/app/unbraid/vpn/Widgets.kt").readText()
+        assertTrue(src.contains("if (!word) setContentDescription(R.id.name, if (text.isEmpty()) \"\${r.name}, \${r.check}\" else r.name)"))
+    }
+
     @Test fun savedRowsResetDotVisibilityAndUseTheNoActiveStatus() {
         val src = File("src/main/java/app/unbraid/vpn/Widgets.kt").readText()
         val route = src.substringAfter("private fun RemoteViews.route(").substringBefore("\n    }")
