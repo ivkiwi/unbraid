@@ -674,6 +674,8 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         // (a notification listener, the widget host). The in-app controls are only reachable unlocked anyway.
         lastStartId = startId
         val locked = getSystemService(KeyguardManager::class.java).isDeviceLocked
+        // A Disconnect posted before Always-on was turned on only refreshes the notice.
+        if (intent?.action == ACTION_STOP && !acceptsStop(intent.hasExtra(EXTRA_ASK)) { alwaysOnNow() }) intent.setAction(ACTION_FLAGS)
         // An unlocked Stop ends the pause now, even if the process dies before [handle] runs: its note, its alarm and the
         // notice a pause that outlived its service left are invalidated here, under [durable].
         if (intent?.action == ACTION_STOP && !locked) {

@@ -25,6 +25,15 @@ class AlwaysOnTest {
 
     @Test fun theNotificationOffersNoDisconnect() = assertFalse(offersDisconnect(true))
 
+    @Test fun disconnectChecksAgainWhenTapped() {
+        var alwaysOn = false
+        assertTrue(offersDisconnect(alwaysOn))
+        assertTrue(app.unbraid.vpn.acceptsStop(false) { alwaysOn })
+        alwaysOn = true
+        assertFalse(app.unbraid.vpn.acceptsStop(false) { alwaysOn })
+        assertTrue(app.unbraid.vpn.acceptsStop(true) { alwaysOn })
+    }
+
     @Test fun withoutAlwaysOnTheTileAndTheNotificationStopAsBefore() {
         assertEquals(TileTap.Stop, tileTap(true, false) { true })
         assertTrue(offersDisconnect(false))
