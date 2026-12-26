@@ -1202,10 +1202,10 @@ index 0000000..654fa48
 +}
 diff --git a/protocol/netbird/ping.go b/protocol/netbird/ping.go
 new file mode 100644
-index 0000000..db61fed
+index 0000000..a27269e
 --- /dev/null
 +++ b/protocol/netbird/ping.go
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,150 @@
 +package netbird
 +
 +import (
@@ -1214,6 +1214,7 @@ index 0000000..db61fed
 +	"net/netip"
 +	"slices"
 +
++	"github.com/netbirdio/wireguard-go/tun/netstack"
 +	"github.com/sagernet/sing-box/adapter"
 +	C "github.com/sagernet/sing-box/constant"
 +	tun "github.com/sagernet/sing-tun"
@@ -1329,12 +1330,16 @@ index 0000000..db61fed
 +	if err := conn.SetDeadline(deadline); err != nil {
 +		return nil, err
 +	}
++	ping := conn.(*netstack.PingConn)
++	if err := ping.SetTTL(request.TTL()); err != nil {
++		return nil, err
++	}
 +	// NetBird's stack puts in an identifier of its own and hands this connection only the answers to it.
 +	if _, err := conn.Write(request.Payload()); err != nil {
 +		return nil, err
 +	}
 +	answer := make([]byte, len(request.Payload()))
-+	n, err := conn.Read(answer)
++	n, _, ttl, err := ping.ReadFromWithTTL(answer)
 +	if err != nil {
 +		return nil, err
 +	}
@@ -1347,15 +1352,16 @@ index 0000000..db61fed
 +	reply := header.IPv4(append(slices.Clone(packet[:request.HeaderLength()]), got...))
 +	reply.SetSourceAddr(request.DestinationAddr())
 +	reply.SetDestinationAddr(request.SourceAddr())
++	reply.SetTTL(ttl)
 +	reply.SetChecksum(^reply.CalculateChecksum())
 +	return reply, nil
 +}
 diff --git a/protocol/netbird/ping_test.go b/protocol/netbird/ping_test.go
 new file mode 100644
-index 0000000..5f2f851
+index 0000000..dcfa4fc
 --- /dev/null
 +++ b/protocol/netbird/ping_test.go
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,144 @@
 +package netbird
 +
 +import (
@@ -1407,6 +1413,7 @@ index 0000000..5f2f851
 +	}
 +	devA, netA := stack("100.64.0.1")
 +	devB, _ := stack("100.64.0.2")
++	var sent atomic.Uint32
 +	carry := func(from, to tun.Device) {
 +		buf, sizes := [][]byte{make([]byte, 2048)}, []int{0}
 +		for {
@@ -1415,6 +1422,13 @@ index 0000000..5f2f851
 +				return
 +			}
 +			if n > 0 {
++				ip := header.IPv4(buf[0][:sizes[0]])
++				if from == devA {
++					sent.Store(uint32(ip.TTL()))
++				} else {
++					ip.SetTTL(37)
++					ip.SetChecksum(^ip.CalculateChecksum())
++				}
 +				_, _ = to.Write([][]byte{buf[0][:sizes[0]]}, 0)
 +			}
 +		}
@@ -1425,7 +1439,7 @@ index 0000000..5f2f851
 +	app := netip.MustParseAddr("172.19.0.1")
 +	ping := func(to string, wait time.Duration) (header.IPv4, error) {
 +		p := header.IPv4(make([]byte, header.IPv4MinimumSize+header.ICMPv4MinimumSize+56))
-+		p.Encode(&header.IPv4Fields{TotalLength: uint16(len(p)), TTL: 64, Protocol: uint8(header.ICMPv4ProtocolNumber)})
++		p.Encode(&header.IPv4Fields{TotalLength: uint16(len(p)), TTL: 1, Protocol: uint8(header.ICMPv4ProtocolNumber)})
 +		p.SetSourceAddr(app)
 +		p.SetDestinationAddr(netip.MustParseAddr(to))
 +		icmp := header.ICMPv4(p.Payload())
@@ -1444,6 +1458,11 @@ index 0000000..5f2f851
 +		r, err := ping(to, 5*time.Second)
 +		if err != nil {
 +			t.Fatal(to, err)
++		}
++		if to == "100.64.0.2" {
++			if ttl := sent.Load(); ttl != 1 || r.TTL() != 37 {
++				t.Fatalf("ping TTL %d, answer TTL %d, want 1 and 37", ttl, r.TTL())
++			}
 +		}
 +		icmp := header.ICMPv4(r.Payload())
 +		if r.SourceAddr().String() != to || r.DestinationAddr() != app || icmp.Type() != header.ICMPv4EchoReply ||

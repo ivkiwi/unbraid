@@ -190,7 +190,7 @@ index a4b08a3..cf0512b 100644
 +	}
 +}
 diff --git a/tun/netstack/tun.go b/tun/netstack/tun.go
-index eb4d2a7..27ac9ed 100644
+index eb4d2a7..3fbc555 100644
 --- a/tun/netstack/tun.go
 +++ b/tun/netstack/tun.go
 @@ -47,6 +47,7 @@ type netTun struct {
@@ -257,7 +257,26 @@ index eb4d2a7..27ac9ed 100644
  	})
  
  	return nil
-@@ -459,10 +466,13 @@ func (pc *PingConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
+@@ -454,15 +461,32 @@ func (pc *PingConn) Write(p []byte) (n int, err error) {
+ 	return pc.WriteTo(p, &pc.raddr)
+ }
+ 
++// SetTTL sets the IPv4 request's TTL and asks for the answer's.
++func (pc *PingConn) SetTTL(ttl uint8) error {
++	pc.ep.SocketOptions().SetReceiveTTL(true)
++	if err := pc.ep.SetSockOptInt(tcpip.IPv4TTLOption, int(ttl)); err != nil {
++		return fmt.Errorf("ping TTL: %s", err)
++	}
++	return nil
++}
++
+ func (pc *PingConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
++	n, addr, _, err = pc.ReadFromWithTTL(p)
++	return
++}
++
++func (pc *PingConn) ReadFromWithTTL(p []byte) (n int, addr net.Addr, ttl uint8, err error) {
+ 	e, notifyCh := waiter.NewChannelEntry(waiter.EventIn)
  	pc.wq.EventRegister(&e)
  	defer pc.wq.EventUnregister(&e)
  
@@ -269,12 +288,26 @@ index eb4d2a7..27ac9ed 100644
 +	if pc.ep.Readiness(waiter.EventIn) == 0 {
 +		select {
 +		case <-pc.deadline.C:
-+			return 0, nil, os.ErrDeadlineExceeded
++			return 0, nil, 0, os.ErrDeadlineExceeded
 +		case <-notifyCh:
 +		}
  	}
  
  	w := tcpip.SliceWriter(p)
+@@ -471,11 +495,11 @@ func (pc *PingConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
+ 		NeedRemoteAddr: true,
+ 	})
+ 	if tcpipErr != nil {
+-		return 0, nil, fmt.Errorf("ping read: %s", tcpipErr)
++		return 0, nil, 0, fmt.Errorf("ping read: %s", tcpipErr)
+ 	}
+ 
+ 	remoteAddr, _ := netip.AddrFromSlice(res.RemoteAddr.Addr.AsSlice())
+-	return res.Count, &PingAddr{remoteAddr}, nil
++	return res.Count, &PingAddr{remoteAddr}, res.ControlMessages.TTL, nil
+ }
+ 
+ func (pc *PingConn) Read(p []byte) (n int, err error) {
 diff --git a/tun/netstack/tun_pending_test.go b/tun/netstack/tun_pending_test.go
 new file mode 100644
 index 0000000..02dbf4a
