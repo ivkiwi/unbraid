@@ -20,6 +20,14 @@ class SheetToggleTest {
         return m!!
     }
 
+    @Test fun goNeedsTwoTickedRoutes() {
+        val s = java.io.File("src/main/java/app/unbraid/ui/StatsScreen.kt").readText()
+        val sheet = s.substringAfter("fun SpeedAll(").substringBefore("\n}")
+        assertTrue(sheet.contains("val ready = picked.size >= 2"))
+        assertTrue(sheet.contains("preparing = working, enabled = ready)"))
+        assertTrue(s.substringAfter("fun Go(").substringBefore("\n}").contains("enabled = enabled && !preparing"))
+    }
+
     private val toggle = helper("app.unbraid.ui.StatsScreenKt", "toggled")
     private val reconciled = helper("app.unbraid.ui.StatsScreenKt", "reconciled")
 
