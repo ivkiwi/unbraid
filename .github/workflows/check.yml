@@ -1,0 +1,79 @@
+name: check
+on: { push: { branches: ["check-390"] } }
+concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
+env: { NDK: "28.2.13676358" }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@v5
+        id: hit
+        with: { path: engine, key: "e390-${{ hashFiles('tools/**', 'LICENSE') }}" }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21.0.13+9.0.LTS" }
+      - uses: actions/setup-go@v6
+        with: { go-version: "1.26", cache: false }
+      - uses: actions/cache@v5
+        if: steps.hit.outputs.cache-hit != 'true'
+        with: { path: ~/go/pkg/mod, key: "gomod-${{ hashFiles('tools/build-libbox.sh', 'tools/*.patch') }}", restore-keys: gomod- }
+      - if: steps.hit.outputs.cache-hit != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          tools/build-libbox.sh
+          mkdir -p engine && cp app/libs/libbox.aar app/libs/libbox.aar.sha256 app/src/main/assets/notices.txt engine/
+      - uses: actions/cache/save@v5
+        if: steps.hit.outputs.cache-hit != 'true'
+        with: { path: engine, key: "${{ steps.hit.outputs.cache-primary-key }}" }
+      - run: python3 tools/hooks/test_build_libbox.py
+      - run: |
+          cat engine/libbox.aar.sha256; cat app/libs/libbox.aar.sha256
+          diff engine/libbox.aar.sha256 app/libs/libbox.aar.sha256 || echo "::warning::engine checksum differs from the committed one"
+          diff engine/notices.txt app/src/main/assets/notices.txt || echo "::warning::notices differ from the committed ones"
+      - uses: actions/upload-artifact@v6
+        with: { name: engine, path: engine }
+  tests:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: engine, path: engine }
+      - run: mv engine/libbox.aar engine/libbox.aar.sha256 app/libs/ && mv engine/notices.txt app/src/main/assets/
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21.0.13+9.0.LTS" }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { cache-read-only: false }
+      - run: ./gradlew --no-daemon --continue :app:testFossDebugUnitTest
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with: { name: test-report, path: app/build/test-results }
+  apk:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: engine, path: engine }
+      - run: mv engine/libbox.aar engine/libbox.aar.sha256 app/libs/ && mv engine/notices.txt app/src/main/assets/
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21.0.13+9.0.LTS" }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { cache-read-only: false }
+      - name: Signing key
+        env: { KS: "${{ secrets.SIGNING_KEYSTORE_B64 }}", PW: "${{ secrets.SIGNING_PASSWORD }}" }
+        run: |
+          mkdir -p .secrets
+          base64 -d <<<"$KS" > .secrets/release.jks
+          printf 'storeFile=.secrets/release.jks\nstorePassword=%s\nkeyAlias=unbraid\nkeyPassword=%s\n' "$PW" "$PW" > .secrets/signing.properties
+      - run: ./gradlew --no-daemon :app:assembleFossRelease
+      - uses: actions/upload-artifact@v6
+        with: { name: apk, path: "app/build/outputs/apk/foss/release/*.apk", retention-days: 7 }
