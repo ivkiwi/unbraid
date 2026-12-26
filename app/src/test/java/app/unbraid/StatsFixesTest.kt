@@ -82,6 +82,16 @@ class StatsFixesTest {
         assertTrue(stats.contains("SpeedTest.exitOn(e.tag, engineNo) else SpeedTest.nodeExitOn(e.tag, engineNo)"))
     }
 
+    @Test fun appsOnThisRouteOpensFlowsWithThatRoutePicked() {
+        val s = java.io.File("src/main/java/app/unbraid/ui/StatsScreen.kt").readText()
+        assertTrue(s.contains("\"Apps on this route\") { go(\"flows\") }"))
+        assertTrue(s.contains("if (to == \"flows\" && s?.startsWith(\"tunnel:\") == true) \"flows:\" + s.removePrefix(\"tunnel:\")"))
+        assertTrue(s.contains("s.startsWith(\"flows:\") -> Flows(ui, v, p, periodPicker, go, s.substringAfter(\"flows:\", \"\").ifEmpty { null })"))
+        val flows = s.substringAfter("fun Flows(").substringBefore("\n}")
+        assertTrue(flows.contains("var picked by rememberSaveable { mutableStateOf(from) }"))
+        assertTrue(flows.contains("val shown = apps.filter { only == null || it.second == only }"))
+    }
+
     /** 6 GB through one exit and 2 GB direct: the exit is 75% everywhere; shares round to the nearest percent. */
     @Test fun sharesDivideBySameTotalAndRound() {
         assertEquals(75, sharePct(6_000_000_000, 8_000_000_000))
