@@ -49,6 +49,11 @@ class ScreensWiringTest {
     @Test fun theIncomingQuestionGoesWithTheSignIn() = assertTrue(src("ui/SettingsScreen.kt").contains(
         "\"inbound\" -> if (page == \"tailscale\" && home.tailscale && tsShown != null) InboundSheet({ dialog = null; ui.setInbound(true) }, { dialog = null }) else LaunchedEffect(Unit) { dialog = null }"))
 
+    @Test fun dismissingTheLinkEndsTheNetbirdSignIn() {
+        val question = src("ui/Inputs.kt").substringAfter("Prompt(\"Open this sign-in link?\"").substringBefore("\n")
+        assertTrue("{ pending = null; if (netbird) app.unbraid.vpn.NbSignIn.cancel() }" in question)
+    }
+
     /** A second tap meant for the switch lands on the question's button: it counts only after a moment. */
     @Test fun aQuickSecondTapDoesNotAgreeToIncoming() {
         val sheet = src("ui/Inbound.kt").substringAfter("fun InboundSheet(").substringBefore("\n}")

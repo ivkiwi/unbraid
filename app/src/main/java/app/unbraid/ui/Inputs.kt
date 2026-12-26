@@ -208,7 +208,7 @@ fun rememberTsLogin(controlUrl: String?, netbird: Boolean = false): (String) -> 
         Text("Tailscale gave no sign-in link. Your browser stays on its route. Check your connection and try again.")
     }
     pending?.let { r ->
-        Prompt("Open this sign-in link?", "Open", { pending = null; open(r) }, { pending = null }) {
+        Prompt("Open this sign-in link?", "Open", { pending = null; open(r) }, { pending = null; if (netbird) app.unbraid.vpn.NbSignIn.cancel() }) {
             Text("Your ${if (netbird) "NetBird" else "control"} server sent a sign-in link to ${r.destination}. Open it only if you trust that address.")
         }
     }
