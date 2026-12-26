@@ -128,6 +128,14 @@ class StatsFixesTest {
         assertEquals(Stats.AppId("?", false), Stats.resolveApp(null, -1, null))
     }
 
+    @Test fun journalDisablesTheArrowAtEachEnd() {
+        val s = java.io.File("src/main/java/app/unbraid/ui/StatsScreen.kt").readText()
+        assertTrue(s.contains("\"Previous day\", { picked = date.toEpochDay() - 1 }, enabled = day > 0"))
+        assertTrue(s.contains("\"Next day\", { picked = date.toEpochDay() + 1 }, enabled = day < last"))
+        val icon = java.io.File("src/main/java/app/unbraid/ui/Components.kt").readText().substringAfter("fun IconTap(").substringBefore("\n\n")
+        assertTrue(icon.contains(".clickable(enabled = enabled,"))
+    }
+
     /** Every calendar level is told apart, and an empty day is drawn outlined (no alpha). */
     @Test fun calendarLevelsDiffer() {
         assertNull(heatAlpha(0f))
