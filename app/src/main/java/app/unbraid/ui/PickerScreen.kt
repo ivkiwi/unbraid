@@ -344,13 +344,12 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
         }.distinctBy { it.favKey() }
     }
     val nodes = vpn.tsExitNodes.sortedByDescending { it.online }
-    var tsNote by remember { mutableStateOf<String?>(null) }
     val exitRoute = setup.routes.firstOrNull { it.tsExit != null }
     val exitNode = exitRoute?.let { it.tsName ?: it.tsExit }
     fun exit(ip: String, name: String) {
         tsExitViaNote(setup, target, ip, draft)?.let { ui.refusal.value = it; return }
         ui.tsLock(ip)?.let { r ->
-            tsNote = "${setup.profile ?: "The setup in use"} uses the Tailscale exit node ${r.tsName ?: r.tsExit}. Tailscale uses one exit node at a time: pick that one here, or this one once this profile is in use."
+            ui.refusal.value = "${setup.profile ?: "The setup in use"} uses the Tailscale exit node ${r.tsName ?: r.tsExit}. Tailscale uses one exit node at a time: pick that one here, or this one once this profile is in use."
             return
         }
         once {
@@ -540,7 +539,7 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
     fun pickNb(id: String, name: String) {
         exitViaNote(route, "NetBird")?.let { ui.refusal.value = it; return }
         ui.nbLock(id)?.let { lock ->
-            tsNote = "${setup.profile ?: "The setup in use"} uses the NetBird exit node ${lock.name}. NetBird uses one exit node at a time: pick that one here, or this one once this profile is in use."
+            ui.refusal.value = "${setup.profile ?: "The setup in use"} uses the NetBird exit node ${lock.name}. NetBird uses one exit node at a time: pick that one here, or this one once this profile is in use."
             return
         }
         if (!closed && ui.addNbExit(target, id, name) != null) once(close)
@@ -610,7 +609,6 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
     }
 
     fun LazyListScope.myServers() {
-        tsNote?.let { item(key = "tsLockNote") { Caption(it, color = Ink.text) } }
         proxies(proxies, add = true)
         tailscale(nodes)
         netbird(nbNodes)
@@ -628,7 +626,6 @@ fun PickerScreen(ui: Ui, target: String, close: () -> Unit, settings: () -> Unit
     // Search covers the open tab: favourites, countries and cities, or devices and saved servers.
     fun LazyListScope.results() {
         if (mine) {
-            tsNote?.let { item(key = "tsLockNote") { Caption(it, color = Ink.text) } } // why a tap did nothing, while searching too
             val devices = nodes.filter { hit(it.name) || hit(it.ip) }
             val own = savedServers.filter { hit(it.name) || hit(it.kind) }
             val proxy = proxies.filter { hit(it.name) || hit(it.kind) }

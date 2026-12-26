@@ -8,6 +8,13 @@ import org.junit.Test
 class ScreensWiringTest {
     private fun src(p: String) = java.io.File("src/main/java/app/unbraid/$p").readText()
 
+    @Test fun anExitInUseElsewhereExplainsTheRefusalOverThePicker() {
+        val picker = src("ui/PickerScreen.kt")
+        for (lock in listOf("ui.tsLock(ip)", "ui.nbLock(id)")) {
+            assertTrue("ui.refusal.value =" in picker.substringAfter(lock).substringBefore("return"))
+        }
+    }
+
     /** The picker's note about servers opens Providers & servers, not the Settings hub. */
     @Test fun pickerOpensProvidersAndServers() {
         assertTrue(src("ui/PickerScreen.kt").contains("Secondary(\"Open Settings\", servers)"))
