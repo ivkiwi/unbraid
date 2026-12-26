@@ -39,6 +39,8 @@ class ImportDraft {
     var ovpn by mutableStateOf<Pair<String, String>?>(null)
     var user by mutableStateOf("")
     var pass by mutableStateOf("")
+    /** A website list can fill Android's saved state on its own. Keep it here across rotation while the sheet is open. */
+    internal var siteList by mutableStateOf<String?>(null)
     /** The Shadowsocks link being typed; null = no prompt. */
     var link by mutableStateOf<String?>(null)
     /** The proxy server page ([ProxyScreen]) is open. */
@@ -82,7 +84,7 @@ class ImportDraft {
         proxyEdited()
     }
 
-    fun clear() { ovpn = null; user = ""; pass = ""; link = null; socksOpen = false; proxyApp = null; proxyRefill = null; proxyTarget = null; proxyProfile = null; proxyChecking = false; proxySilent = false; port = ""; wg = null; name = ""; error = null; warning = null; generation++ }
+    fun clear() { ovpn = null; siteList = null; user = ""; pass = ""; link = null; socksOpen = false; proxyApp = null; proxyRefill = null; proxyTarget = null; proxyProfile = null; proxyChecking = false; proxySilent = false; port = ""; wg = null; name = ""; error = null; warning = null; generation++ }
 }
 
 /**

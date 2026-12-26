@@ -70,6 +70,16 @@ class ScreensWiringTest {
     /** The help shows the line about who sees the address; its words are checked in [InboundScreenTest]. */
     @Test fun theIncomingHelpShowsTheLineAboutTheAddress() = assertTrue(src("ui/Inbound.kt").substringAfter("fun InboundHelp(").contains("SheetLine(Icons.eye, INBOUND_SEEN)"))
 
+    /** The full website list stays in the import draft across rotation, out of Android's saved state. */
+    @Test fun theWebsiteListStaysInMemoryUntilDismissed() {
+        val page = src("ui/Websites.kt")
+        val sheet = page.substringAfter("fun ImportSiteSheet(").substringBefore("\n}")
+        assertTrue(sheet.contains("val raw = ui.importDraft.siteList ?: return"))
+        assertTrue(sheet.contains("ui.importDraft.siteList = text.orEmpty()"))
+        assertTrue(sheet.contains("if (error == null) ui.importDraft.siteList = it"))
+        assertTrue(page.contains("ImportSiteSheet(ui, setup, profile) { ui.importDraft.siteList = null }"))
+    }
+
     /** The Apps tab keeps its search and filters across tabs. */
     @Test fun appsTabKeepsItsState() {
         assertTrue(src("MainActivity.kt").contains("appsState.SaveableStateProvider(Tab.Apps.name) { AppsScreen("))
