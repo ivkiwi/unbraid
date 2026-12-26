@@ -178,6 +178,20 @@ class TaildropIntakeTest {
         assertEquals(2, o2.toSet().size); assertTrue(o2.all { it.length <= 255 && it.endsWith(".txt") })
     }
 
+    @Test(timeout = 2000) fun longNamesLeaveRoomForTheNumberInBytes() {
+        for ((stem, ext) in listOf("я".repeat(127) to "", "文".repeat(85) to "", "😀".repeat(62) to ".文")) {
+            val name = stem + ext
+            val out = TaildropIntake.unique(listOf(name, name, name))
+            assertEquals(name, out.first())
+            for (i in 1..2) {
+                val suffix = " (${i + 1})$ext"
+                assertTrue(out[i].endsWith(suffix))
+                assertTrue(stem.startsWith(out[i].removeSuffix(suffix)))
+                assertTrue(out[i].toByteArray().size <= 255)
+            }
+        }
+    }
+
     @Test fun twoFilesWithOneNameDoNotOverwriteEachOther() {
         assertEquals(listOf("a.txt", "A (2).TXT", "a (3).txt", "B"), TaildropIntake.unique(listOf("a.txt", "A.TXT", "a.txt", "B")))
         assertEquals(listOf("x", "x (2)"), TaildropIntake.unique(listOf("x", "x")))

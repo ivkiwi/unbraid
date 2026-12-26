@@ -120,7 +120,9 @@ object TaildropIntake {
                 val suffix = " ($k)"
                 val dot = n.lastIndexOf('.').takeIf { it > 0 && n.length - it < 32 }
                 val ext = dot?.let { n.substring(it) }.orEmpty()
-                val stem = (dot?.let { n.substring(0, it) } ?: n).take(255 - suffix.length - ext.length)
+                var stem = dot?.let { n.substring(0, it) } ?: n
+                // Leave room for the number and extension in UTF-8 bytes, taking off whole characters.
+                while ((stem + suffix + ext).toByteArray().size > 255) stem = stem.dropLast(Character.charCount(stem.codePointBefore(stem.length)))
                 candidate = TaildropNames.clean(stem + suffix + ext) ?: "file$suffix"
                 k++
             }
