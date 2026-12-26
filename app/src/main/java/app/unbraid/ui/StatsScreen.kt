@@ -489,7 +489,8 @@ private fun Hub(ui: Ui, v: View?, p: Period, recording: Boolean, periodPicker: L
                                 Ring(flowParts(v.byExit) { v.exits[it]?.color ?: Ink.faint }, "Share by route: " + exits.joinToString { (id, b) -> "${v.exits[id]?.name} ${bytesText(b.total)}" }, size = 56.dp, stroke = 8.dp)
                                 Column {
                                     // Apps only: a website with a route of its own is no app.
-                                    Num(v.apps.filter { it.second != DIRECT && !it.first.startsWith(Stats.SITE) }.map { it.first }.distinct().size.toString(), "apps", 26)
+                                    val apps = v.apps.filter { it.second != DIRECT && !it.first.startsWith(Stats.SITE) }.map { it.first }.distinct().size
+                                    Num("$apps", if (apps == 1) "app" else "apps", 26)
                                     Text("into ${exits.size} ${if (exits.size == 1) "route" else "routes"}", style = Type.caption.copy(fontSize = 12.sp), color = Ink.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
