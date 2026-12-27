@@ -3305,6 +3305,7 @@ class UnbraidVpn : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
     override fun underNetworkExtension() = false
+    override fun underAppStore() = false
     override fun includeAllNetworks() = false
     override fun clearDNSCache() {}
     override fun readWIFIState(): WIFIState? =
