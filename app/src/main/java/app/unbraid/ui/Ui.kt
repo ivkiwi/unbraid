@@ -244,6 +244,10 @@ private const val NB_LEFT = "Couldn't remove this phone from your NetBird networ
 /** Picking the same node again keeps the name the user gave this route. */
 internal fun Route.nbNode(exit: String, name: String) = if (nbExit == exit) this else copy(nbExit = exit, nbName = name)
 
+/** The picker and the save count the same exits. Shared routes get a copy in this profile. */
+internal fun Setup.exitReplacements(target: String, draft: String?, tailscale: Boolean) =
+    if (tailscale) offered(draft).filter { it.tsExit != null } else nbReplacements(target, draft)
+
 /** The NetBird routes the picker says will change. A route only another profile lists stays there. */
 internal fun Setup.nbReplacements(target: String, draft: String?): List<Route> {
     val listed = offered(draft).filter { it.nbExit != null }
@@ -301,7 +305,7 @@ internal fun Store.pickExit(target: String, exit: String, name: String, draft: S
     var changedFrom: Setup? = null
     save { s ->
         var next = s
-        val replace = if (tailscale) s.offered(draft).filter { it.tsExit != null } else s.nbReplacements(target, draft)
+        val replace = s.exitReplacements(target, draft, tailscale)
         fun own(id: String): String {
             if (!s.sharedRoute(draft, id)) return id
             val copy = next.newId()
