@@ -56,8 +56,8 @@ A *route* is a path to the internet that you name in unbraid, and its *exit* is 
 traffic comes out: a VPN server in a country you pick, your home, or *Direct*, which means your normal connection
 without a VPN. Every app follows the *default route* unless you give it one of its own.
 
-- Give any app its own exit country or server, let it follow the default route, or keep it off the VPN with
-  Direct. Several exits stay connected at once.
+- Give any app its own exit country or server, let it follow the default route, or choose Direct for your normal
+  connection. Several exits stay connected at once.
 - Give a website its own route too, in the apps that go through unbraid. A website's route wins over the app's.
 - Block an app or a website. While unbraid is connected, it refuses the blocked app's internet connections and name
   lookups.
@@ -215,12 +215,13 @@ same place. unbraid lets you choose an exit for each app, and those exits can co
 ### Can I route a website and not a whole app?
 
 Yes. On the Apps tab, the Websites list gives an address its own route, Direct or Block, and that beats the route
-of the app that opens it. A rule covers the address and everything under it (example.com and www.example.com); a
-service that uses other addresses needs each one added. *Import list* adds a whole block list in one go, up to 5,000
-websites in a profile.
+of the app that opens it. A rule for example.com also covers www.example.com unless a more specific rule applies.
+A service that uses other addresses needs each one added. *Import list* adds a whole block list in one go, up to
+5,000 websites in a profile.
 
 unbraid knows a website by the name the app looks up, so the rule does not reach apps that Android keeps outside the
-VPN, such as apps set to Direct, or a browser that uses its own secure DNS, which keeps its app's route.
+VPN or a browser that uses its own secure DNS. Direct apps pass through unbraid when you filter their DNS or turn on
+Android's "Block connections without VPN". Website and local rules can then override Direct.
 
 A change to a website rule, or to a setting that decides whether it applies (Local network bypasses the VPN, Reach
 your tailnet), takes effect for connections made after the app looks the name up again. An app that kept an address
@@ -377,8 +378,8 @@ In **Settings > Tailscale > Home subnets**, enter the private ranges your subnet
 
 A kill switch keeps apps offline when the VPN isn't running. unbraid works with Android's own "Always-on VPN" and "Block
 connections without VPN" settings, which you can open from the app's settings. With blocking on, apps cannot go online
-without unbraid, Direct apps included. Apps you set to Direct still use your normal connection while unbraid is
-connected, and unbraid's own requests can still go online (see Privacy). For most changes to your setup, unbraid tries
+without unbraid, Direct apps included. While connected, Direct apps use your normal connection unless a website or
+local rule applies. unbraid's own requests can still go online (see Privacy). For most changes, unbraid tries
 to keep Android's VPN in place while it applies them. A few set it up again, for example when you change which apps are
 on Direct. Unless blocking is on, apps can use your normal connection while that happens, including apps on Block. A
 connection an app opens then can stay outside the VPN until it ends. Apps in a work profile are outside this VPN.
