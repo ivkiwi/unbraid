@@ -78,6 +78,9 @@ class ManualTest {
             "uuid":"$id","flow":"xtls-rprx-vision","tls":{"enabled":true,"server_name":"server.test",
             "utls":{"enabled":true,"fingerprint":"chrome"},"reality":{"enabled":true,"public_key":"$key","short_id":"1a2b3c4d"}}}"""), out)
         write("vless-vision", "r-a", outbound = out)
+        val udp = Manual.parseRelay("$vless&security=reality&flow=xtls-rprx-vision-udp443&pbk=$key&sid=1a2b3c4d&fp=chrome")
+        assertEquals("REALITY · Vision", udp.security)
+        assertEquals(out, Manual.relayOutbound("r-a", udp))
         val grpc = Manual.parseRelay("$vless&security=reality&type=grpc&serviceName=test&pbk=$key")
         assertEquals("chrome", Manual.relayOutbound("r-a", grpc).obj("tls").obj("utls").str("fingerprint"))
         assertEquals("VLESS", Manual.parseRelay("$vless&security=reality&pbk=$key#Home-$key").name)
@@ -240,10 +243,10 @@ class ManualTest {
             rejects("fp") { out("fp=$fp&type=grpc") }
         }
         rejects("authority") { out("type=grpc&authority=other.test") }
-        assertEquals(out("type=grpc"), out("type=grpc&authority=server.test%3A443"))
-        for (mode in listOf("multi", "multigun", "guna")) {
-            rejects("mode") { out("type=grpc&mode=$mode&authority=other.test") }
+        for (same in listOf("authority=server.test%3A443", "authority=server.test", "mode=multi", "mode=multigun")) {
+            assertEquals(out("type=grpc"), out("type=grpc&$same"))
         }
+        rejects("mode") { out("type=grpc&mode=guna") }
         val grpc = out("type=grpc&serviceName=test&mode=gun&fp=firefox&alpn=h2")
         assertEquals("test", grpc.obj("transport").str("service_name"))
         assertEquals("firefox", grpc.obj("tls").obj("utls").str("fingerprint"))
@@ -484,6 +487,7 @@ class ManualTest {
         assertEquals("test", Manual.relayOutbound("a", home).obj("transport").str("service_name"))
         val authority = marzban.replace("\"host\":\"\"", "\"host\":\"server.test:443\"")
         assertEquals(Manual.relayOutbound("a", home), Manual.relayOutbound("a", Manual.parseRelay(vmess(authority))))
+        assertEquals(Manual.relayOutbound("a", home), Manual.relayOutbound("a", Manual.parseRelay(vmess(authority.replace(":443\"", "\"").replace("\"gun\"", "\"multi\"")))))
         rejects("authority") { Manual.parseRelay(vmess(authority.replace("server.test:443", "other.test"))) }
         assertEquals(home, Manual.parseRelay(vmess(marzban.dropLast(1) + ""","allowInsecure":false,"insecure":0,"authority":""}""")))
     }

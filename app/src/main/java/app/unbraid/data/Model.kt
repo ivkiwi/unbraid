@@ -124,7 +124,7 @@ data class RelayProfile(
         else -> "TCP"
     }
     val security get() = (if (options["security"] == "reality") "REALITY" else "TLS") +
-        (if (options["flow"] == "xtls-rprx-vision") " · Vision" else "")
+        (if (options["flow"].orEmpty().startsWith("xtls-rprx-vision")) " · Vision" else "")
     /** For a link without a name: its kind, numbered once a server in [taken] has that name. */
     fun unnamed(taken: List<String>) = (sequenceOf(kind) + generateSequence(2) { it + 1 }.map { "$kind $it" }).first { it !in taken }
     /** A link typed into the name field never shows, or reaches a backup without keys. */
