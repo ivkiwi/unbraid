@@ -147,11 +147,13 @@ file private. The picker doesn't accept vpn:// links or relay settings.
 2. Turn off any other VPN app, including your provider's own app, and its "Always-on VPN" setting. Android only
    lets one VPN app run at a time.
 3. Open unbraid, accept the terms and choose your VPN. You can sign in to a provider, import a WireGuard or
-   OpenVPN file, paste a Shadowsocks key, or use Tailscale or NetBird on its own. Proxy servers are added later, in
-   Settings.
-4. On the Routes tab, tap the default route, choose Change location and pick a country. This is where every app
-   goes unless you say otherwise. If you imported a file, its server is already set. Then tap the power button to
-   connect and allow the VPN when Android asks. With Tailscale on its own, open Settings, then Tailscale, and tap
+   OpenVPN file, paste a Shadowsocks key, choose a proxy app on this phone, or use Tailscale or NetBird on its own.
+   To start with a proxy, choose **Proxy server**, select the app, paste its SOCKS5 link or enter the details,
+   then tap **Use as default**. The proxy app itself goes Direct without the DNS filter.
+4. On the Routes tab, check the default route. This is where every app goes unless you say otherwise. If you
+   imported a file or chose a proxy as your default, it's already set. To pick a country, tap the default route
+   and choose Change location. Tap the power button to connect and allow the VPN when Android asks.
+   With Tailscale on its own, open Settings, then Tailscale, and tap
    Sign in with your browser (it connects first) or Sign in with an auth key. With NetBird on its own, open Settings,
    then NetBird, and sign in with your browser or a setup key.
 5. To send some apps somewhere else, tap +, then Route, and choose another country or server. Open the Apps tab
