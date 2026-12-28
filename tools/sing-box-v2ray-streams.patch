@@ -1,0 +1,101 @@
+Changes to sing-box 1.14.7 (GPL-3.0-or-later), made by its authors, taken over by the unbraid authors on 2026-12-28:
+Free the waiting writes of a gRPC or HTTP/2 connection that couldn't be made, and read on after an empty gRPC message.
+Drop this patch when the engine includes SagerNet/sing-box 61c43376218e and ce80d4615c6f.
+
+diff --git a/transport/v2raygrpclite/client.go b/transport/v2raygrpclite/client.go
+index 3ac0404c..7945b896 100644
+--- a/transport/v2raygrpclite/client.go
++++ b/transport/v2raygrpclite/client.go
+@@ -122,10 +122,13 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
+ 			if handshakeTimedOut.Load() {
+ 				err = os.ErrDeadlineExceeded
+ 			}
++			pipeInReader.CloseWithError(err)
+ 			conn.setup(nil, err)
+ 		} else if response.StatusCode != 200 {
+ 			response.Body.Close()
+-			conn.setup(nil, E.New("v2ray-grpc: unexpected status: ", response.Status))
++			err = E.New("v2ray-grpc: unexpected status: ", response.Status)
++			pipeInReader.CloseWithError(err)
++			conn.setup(nil, err)
+ 		} else {
+ 			conn.setup(response.Body, nil)
+ 		}
+diff --git a/transport/v2raygrpclite/conn.go b/transport/v2raygrpclite/conn.go
+index f406941e..06302b31 100644
+--- a/transport/v2raygrpclite/conn.go
++++ b/transport/v2raygrpclite/conn.go
+@@ -85,28 +85,26 @@ func (c *GunConn) read(b []byte) (n int, err error) {
+ 		}
+ 	}
+ 
+-	if c.readRemaining > 0 {
+-		if uint64(len(b)) > c.readRemaining {
+-			b = b[:c.readRemaining]
++	for c.readRemaining == 0 {
++		header, err := c.reader.Peek(5)
++		if err != nil {
++			return 0, err
++		}
++		if binary.BigEndian.Uint32(header[1:]) == 0 {
++			c.reader.Discard(5)
++			continue
++		}
++		_, err = c.reader.Discard(6)
++		if err != nil {
++			return 0, err
++		}
++		c.readRemaining, err = binary.ReadUvarint(c.reader)
++		if err != nil {
++			return 0, err
+ 		}
+-		n, err = c.reader.Read(b)
+-		c.readRemaining -= uint64(n)
+-		return
+-	}
+-
+-	_, err = c.reader.Discard(6)
+-	if err != nil {
+-		return
+-	}
+-
+-	dataLen, err := binary.ReadUvarint(c.reader)
+-	if err != nil {
+-		return
+ 	}
+-
+-	c.readRemaining = dataLen
+-	if uint64(len(b)) > dataLen {
+-		b = b[:dataLen]
++	if uint64(len(b)) > c.readRemaining {
++		b = b[:c.readRemaining]
+ 	}
+ 
+ 	n, err = c.reader.Read(b)
+@@ -117,6 +115,7 @@ func (c *GunConn) read(b []byte) (n int, err error) {
+ func (c *GunConn) Write(b []byte) (n int, err error) {
+ 	varLen := varbin.UvarintLen(uint64(len(b)))
+ 	buffer := buf.NewSize(6 + varLen + len(b))
++	defer buffer.Release()
+ 	header := buffer.Extend(6 + varLen)
+ 	header[0] = 0x00
+ 	binary.BigEndian.PutUint32(header[1:5], uint32(1+varLen+len(b)))
+diff --git a/transport/v2rayhttp/client.go b/transport/v2rayhttp/client.go
+index b831086d..39ae111f 100644
+--- a/transport/v2rayhttp/client.go
++++ b/transport/v2rayhttp/client.go
+@@ -170,10 +170,13 @@ func (c *Client) dialHTTP2(ctx context.Context) (net.Conn, error) {
+ 			if handshakeTimedOut.Load() {
+ 				err = os.ErrDeadlineExceeded
+ 			}
++			pipeInReader.CloseWithError(err)
+ 			conn.Setup(nil, err)
+ 		} else if response.StatusCode != 200 {
+ 			response.Body.Close()
+-			conn.Setup(nil, E.New("v2ray-http: unexpected status: ", response.Status))
++			err = E.New("v2ray-http: unexpected status: ", response.Status)
++			pipeInReader.CloseWithError(err)
++			conn.Setup(nil, err)
+ 		} else {
+ 			conn.Setup(response.Body, nil)
+ 		}
